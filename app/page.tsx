@@ -1,69 +1,151 @@
-import Image from "next/image";
+'use client';
 
-export default function Home() {
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { RuleTableEditor } from '@/components/RuleTableEditor';
+import { TileCalculator } from '@/components/TileCalculator';
+import {
+  cloneDefaultRules,
+  DEFAULT_SETTINGS,
+  getAppSnapshot,
+  parseStoredState,
+  saveAppState,
+  subscribeAppState,
+  type CalcSettings,
+  type RuleItem,
+} from '@/lib/rules';
+import { createEmptyHand, type HandData } from '@/lib/tiles';
+
+export default function HomePage() {
+  const isHydrated = useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false
+  );
+
+  const rawState = useSyncExternalStore(
+    subscribeAppState,
+    getAppSnapshot,
+    () => null
+  );
+
+  const state = useMemo(() => parseStoredState(rawState), [rawState]);
+  const [tab, setTab] = useState<'calc' | 'setup'>('calc');
+  const [hand, setHand] = useState<HandData>(() => createEmptyHand());
+
+  useEffect(() => {
+    if (isHydrated) {
+      document.documentElement.lang = state.lang;
+    }
+  }, [isHydrated, state.lang]);
+
+  if (!isHydrated) {
+    return (
+      <main className="flex min-h-screen items-center justify-center p-6">
+        <p className="text-sm text-emerald-200/80">Loading…</p>
+      </main>
+    );
+  }
+
+  const isZh = state.lang === 'zh-HK';
+
+  function handleToggleLang() {
+    saveAppState({
+      ...state,
+      lang: state.lang === 'zh-HK' ? 'en' : 'zh-HK',
+    });
+  }
+
+  function handleUpdateRules(nextRules: RuleItem[]) {
+    saveAppState({ ...state, rules: nextRules });
+  }
+
+  function handleUpdateSettings(nextSettings: CalcSettings) {
+    saveAppState({ ...state, settings: nextSettings });
+  }
+
+  function handleResetDefaults() {
+    saveAppState({
+      ...state,
+      rules: cloneDefaultRules(),
+      settings: { ...DEFAULT_SETTINGS },
+    });
+  }
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
+    <main className="mx-auto min-h-screen max-w-2xl px-4 pt-5">
+      <header className="flex items-center justify-between border-b border-emerald-800 pb-3.5">
+        <div>
+          <h1 className="text-xl font-bold text-white">
+            {isZh ? '台灣麻雀番數計算器' : 'TW Mahjong Faan Calc'}
           </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
+          <p className="mt-0.5 text-xs text-emerald-300/80">
+            {isZh
+              ? '點牌自動算番 · 區分明／暗 · 可自訂番數表'
+              : 'Tap tiles to score · Open vs Concealed · Custom rules'}
           </p>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
+
+        <button
+          type="button"
+          onClick={handleToggleLang}
+          className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-700 bg-emerald-900/80 px-3 py-1.5 text-xs font-semibold text-emerald-100 transition hover:bg-emerald-800 active:scale-95"
+        >
+          <span className={isZh ? 'text-amber-300' : 'text-emerald-300/60'}>
+            中
+          </span>
+          <span className="opacity-40">/</span>
+          <span className={!isZh ? 'text-amber-300' : 'text-emerald-300/60'}>
+            EN
+          </span>
+        </button>
+      </header>
+
+      <nav className="my-3.5 grid grid-cols-2 gap-1.5 rounded-2xl border border-emerald-800 bg-emerald-900/50 p-1">
+        <button
+          type="button"
+          onClick={() => setTab('calc')}
+          className={`rounded-xl py-2 text-sm font-bold transition ${
+            tab === 'calc'
+              ? 'bg-amber-400 text-emerald-950 shadow-sm'
+              : 'text-emerald-200 hover:bg-emerald-800/70'
+          }`}
+        >
+          {isZh ? '點牌計番' : 'Tile Board'}
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('setup')}
+          className={`rounded-xl py-2 text-sm font-bold transition ${
+            tab === 'setup'
+              ? 'bg-amber-400 text-emerald-950 shadow-sm'
+              : 'text-emerald-200 hover:bg-emerald-800/70'
+          }`}
+        >
+          {isZh ? '開局番數表設定' : 'Faan Table Setup'}
+        </button>
+      </nav>
+
+      {tab === 'calc' ? (
+        <TileCalculator
+          lang={state.lang}
+          rules={state.rules}
+          settings={state.settings}
+          hand={hand}
+          onChangeHand={setHand}
+          onClearHand={() => setHand(createEmptyHand())}
+          onOpenSetup={() => setTab('setup')}
+        />
+      ) : (
+        <RuleTableEditor
+          lang={state.lang}
+          rules={state.rules}
+          settings={state.settings}
+          onUpdateRules={handleUpdateRules}
+          onUpdateSettings={handleUpdateSettings}
+          onResetDefaults={handleResetDefaults}
+          onStartCalc={() => setTab('calc')}
+        />
+      )}
+    </main>
   );
 }
