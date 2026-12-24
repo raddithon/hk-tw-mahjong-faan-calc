@@ -24,6 +24,7 @@ import {
   type Lang,
   type RuleItem,
 } from '@/lib/rules';
+import type { PendingScoreDraft } from '@/lib/scoreboard';
 
 type SimpleMode = 'concealed' | 'open';
 
@@ -35,6 +36,7 @@ interface TileCalculatorProps {
   onChangeHand: (next: HandData) => void;
   onClearHand: () => void;
   onOpenSetup: () => void;
+  onSendToScore?: (draft: PendingScoreDraft) => void;
 }
 
 const SUIT_ROWS = [
@@ -194,6 +196,7 @@ export function TileCalculator({
   onChangeHand,
   onClearHand,
   onOpenSetup,
+  onSendToScore,
 }: TileCalculatorProps) {
   const isZh = lang === 'zh-HK';
   const [mode, setMode] = useState<SimpleMode>('concealed');
@@ -436,6 +439,30 @@ export function TileCalculator({
       dingType: isOff ? 'none' : next,
       openingHand: isOff ? hand.context.openingHand : 'none',
       jikSik: isOff && next !== 'none' ? false : hand.context.jikSik,
+    });
+  }
+
+  function handleSendToScore() {
+    if (!onSendToScore) return;
+    const sep = isZh ? '、' : ', ';
+    const summary =
+      analysis.items
+        .map((item) => {
+          const label = isZh ? item.rule.nameZh : item.rule.nameEn;
+          const mult =
+            item.count > 1 && !item.rule.formula ? `×${item.count}` : '';
+          return `${label}${mult}`;
+        })
+        .slice(0, 6)
+        .join(sep) + (analysis.items.length > 6 ? '…' : '');
+    onSendToScore({
+      id: Date.now(),
+      faan: analysis.totalFaan,
+      winMethod: hand.context.winMethod,
+      doubleWin: hand.context.doubleWin,
+      tripleWin: hand.context.tripleWin,
+      seatWind: hand.context.seatWind,
+      summary,
     });
   }
 
@@ -1125,6 +1152,15 @@ export function TileCalculator({
           </div>
 
           <div className="flex flex-col gap-1.5">
+            {onSendToScore && (
+              <button
+                type="button"
+                onClick={handleSendToScore}
+                className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-emerald-950 transition hover:bg-emerald-400 active:scale-95"
+              >
+                {isZh ? '帶入記分表' : 'Log Round'}
+              </button>
+            )}
             <button
               type="button"
               onClick={handleCopy}

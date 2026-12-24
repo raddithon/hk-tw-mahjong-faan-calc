@@ -189,7 +189,6 @@ function isThirteenOrphansCounts(
   const rem = counts.slice();
   for (const idx of ORPHAN_INDICES) rem[idx] -= 1;
 
-  // Try picking one orphan as the pair
   for (const eyeIdx of ORPHAN_INDICES) {
     if (rem[eyeIdx] < 1) continue;
     rem[eyeIdx] -= 1;
@@ -240,49 +239,90 @@ function longestConsecutiveRanks(ranks: number[]): number {
   return best;
 }
 
-function findConsecutivePungRuns(ranks: number[]): number[] {
+function findConsecutivePungRuns(ranks: number[]): { start: number; len: number }[] {
   const unique = Array.from(new Set(ranks)).sort((a, b) => a - b);
-  const runs: number[] = [];
+  const runs: { start: number; len: number }[] = [];
+  let start = 0;
   let cur = 0;
   for (let i = 0; i < unique.length; i++) {
     if (i > 0 && unique[i] === unique[i - 1] + 1) {
       cur++;
     } else {
-      if (cur > 0) runs.push(cur);
+      if (cur > 0) runs.push({ start, len: cur });
+      start = unique[i];
       cur = 1;
     }
   }
-  if (cur > 0) runs.push(cur);
+  if (cur > 0) runs.push({ start, len: cur });
   return runs;
 }
 
-function findBestMixedStepChain(
+function findBestDragon(
   chis: AnalyzedMeld[],
-  step: number
-): { len: number; allConcealed: boolean; groupIds: string[]; pure: boolean } {
+  pureOnly: boolean
+): { found: boolean; allConcealed: boolean; groupIds: string[]; suit?: 'm' | 'p' | 's' } {
+  const r1 = chis.filter((m) => rankOf(m.start) === 1);
+  const r4 = chis.filter((m) => rankOf(m.start) === 4);
+  const r7 = chis.filter((m) => rankOf(m.start) === 7);
+
+  let best: { found: boolean; allConcealed: boolean; groupIds: string[]; suit?: 'm' | 'p' | 's' } = {
+    found: false,
+    allConcealed: false,
+    groupIds: [],
+  };
+
+  for (const a of r1) {
+    for (const b of r4) {
+      if (b.groupId === a.groupId) continue;
+      for (const c of r7) {
+        if (c.groupId === a.groupId || c.groupId === b.groupId) continue;
+        const sa = suitOf(a.start);
+        const sb = suitOf(b.start);
+        const sc = suitOf(c.start);
+        const suits = new Set([sa, sb, sc]);
+        if (pureOnly && suits.size !== 1) continue;
+        if (!pureOnly && suits.size !== 3) continue; // 雜龍 requires 3 different suits
+        const allConc = a.isConcealed && b.isConcealed && c.isConcealed;
+        if (!best.found || (allConc && !best.allConcealed)) {
+          best = {
+            found: true,
+            allConcealed: allConc,
+            groupIds: [a.groupId, b.groupId, c.groupId],
+            suit: pureOnly ? (sa as 'm' | 'p' | 's') : undefined,
+          };
+          if (allConc) return best;
+        }
+      }
+    }
+  }
+  return best;
+}
+
+function findBestStepChain(
+  chis: AnalyzedMeld[],
+  step: number,
+  mode: 'pure' | 'mixed'
+): { len: number; allConcealed: boolean; groupIds: string[] } {
   let bestLen = 0;
   let bestConcealed = false;
   let bestGroups: string[] = [];
-  let bestPure = false;
 
   const sorted = [...chis].sort((a, b) => rankOf(a.start) - rankOf(b.start));
 
-  function dfs(
-    idx: number,
-    chain: AnalyzedMeld[]
-  ) {
-    if (chain.length > bestLen) {
-      bestLen = chain.length;
-      bestConcealed = chain.every((m) => m.isConcealed);
-      bestGroups = chain.map((m) => m.groupId);
-      bestPure = new Set(chain.map((m) => suitOf(m.start))).size === 1;
-    } else if (chain.length === bestLen && chain.length > 0) {
-      const cAll = chain.every((m) => m.isConcealed);
-      const isPure = new Set(chain.map((m) => suitOf(m.start))).size === 1;
-      if ((cAll && !bestConcealed) || (cAll === bestConcealed && isPure && !bestPure)) {
-        bestConcealed = cAll;
-        bestGroups = chain.map((m) => m.groupId);
-        bestPure = isPure;
+  function dfs(idx: number, chain: AnalyzedMeld[]) {
+    if (chain.length >= 3) {
+      const suitCount = new Set(chain.map((m) => suitOf(m.start))).size;
+      const matchesMode = mode === 'pure' ? suitCount === 1 : suitCount >= 2;
+      if (matchesMode) {
+        const cAll = chain.every((m) => m.isConcealed);
+        if (
+          chain.length > bestLen ||
+          (chain.length === bestLen && cAll && !bestConcealed)
+        ) {
+          bestLen = chain.length;
+          bestConcealed = cAll;
+          bestGroups = chain.map((m) => m.groupId);
+        }
       }
     }
 
@@ -290,6 +330,13 @@ function findBestMixedStepChain(
     for (let i = idx; i < sorted.length; i++) {
       const curRank = rankOf(sorted[i].start);
       if (chain.length === 0 || curRank === lastRank + step) {
+        if (
+          mode === 'pure' &&
+          chain.length > 0 &&
+          suitOf(sorted[i].start) !== suitOf(chain[0].start)
+        ) {
+          continue;
+        }
         chain.push(sorted[i]);
         dfs(i + 1, chain);
         chain.pop();
@@ -302,24 +349,20 @@ function findBestMixedStepChain(
     len: bestLen,
     allConcealed: bestConcealed,
     groupIds: bestGroups,
-    pure: bestPure,
   };
 }
 
-function findBestMixedSeqPungs(
+function findBestThreeSuitSeqPungs(
   items: { suit: 'm' | 'p' | 's'; rank: number; groupId: string; isEye: boolean }[]
 ): { len: number; usesEye: boolean; groupIds: string[]; suitCount: number } {
   let best = { len: 0, usesEye: false, groupIds: [] as string[], suitCount: 0 };
 
-  function dfs(
-    used: Set<number>,
-    chain: typeof items
-  ) {
+  function dfs(used: Set<number>, chain: typeof items) {
     if (chain.length >= 3) {
       const suits = new Set(chain.map((x) => x.suit));
       const usesEye = chain.some((x) => x.isEye);
       if (
-        suits.size >= 2 &&
+        suits.size === 3 &&
         (chain.length > best.len ||
           (chain.length === best.len && !usesEye && best.usesEye))
       ) {
@@ -364,6 +407,11 @@ export function analyzeHand(
   const ctx = hand.context;
   const hasOpenMeld = hand.melds.some((m) => m.kind !== 'closed_kong');
   const isMenQing = !hasOpenMeld;
+
+  function ruleFaanOf(id: string): number {
+    const rule = ruleMap.get(id);
+    return rule && rule.enabled ? rule.faan : 0;
+  }
 
   function addById(
     target: BreakdownItem[],
@@ -559,10 +607,9 @@ export function analyzeHand(
   const isSingleWait =
     waitTiles !== null && waitTiles.length === 1 && waitTiles[0] === winIdx;
 
-  // Candidate scorer list
   const candidates: AnalysisResult[] = [];
 
-  // Special 1: 嚦咕嚦咕 (8 pairs + 1 matching, no melds)
+  // Special 1: 嚦咕嚦咕 (8 pairs + 1 matching triplet, no melds)
   if (hand.melds.length === 0 && isLikKuCounts(concealedCounts)) {
     const items: BreakdownItem[] = [];
     addContextAndFlowers(items, false);
@@ -608,11 +655,16 @@ export function analyzeHand(
       addById(items, `seq_pair_${clamped}`);
     }
 
-    // Suit/Honor bonuses
+    const likKuIdxs: number[] = [];
+    for (let i = 0; i < 34; i++) {
+      for (let k = 0; k < concealedCounts[i]; k++) likKuIdxs.push(i);
+    }
     const hasHonor = concealedCounts.slice(27).some((c) => c > 0);
     const suits = [0, 1, 2].filter((s) =>
       concealedCounts.slice(s * 9, s * 9 + 9).some((c) => c > 0)
     );
+    const allYao = likKuIdxs.every(isYaoIdx);
+
     if (!hasHonor) {
       addById(items, 'no_honor');
       if (hand.flowers.length === 0) addById(items, 'no_honor_flower');
@@ -621,6 +673,22 @@ export function analyzeHand(
     else if (suits.length === 1 && !hasHonor) addById(items, 'full_flush');
     else if (suits.length === 1 && hasHonor) addById(items, 'half_flush');
     else if (suits.length === 2) addById(items, 'missing_suit');
+
+    if (!likKuIdxs.some(isYaoIdx)) {
+      addById(items, 'all_simples');
+    }
+    if (allYao) {
+      if (hasHonor && likKuIdxs.some(isTerminalIdx)) {
+        addById(items, 'mixed_terminals');
+      } else if (!hasHonor) {
+        addById(items, 'pure_terminals');
+      }
+    } else if (
+      suits.length > 0 &&
+      !likKuIdxs.some((i) => !isHonorIdx(i) && rankOf(i) === 5)
+    ) {
+      addById(items, 'no_five');
+    }
 
     const totalFaan = round2(items.reduce((s, x) => s + x.subtotal, 0));
     candidates.push({
@@ -676,7 +744,10 @@ export function analyzeHand(
   }
 
   // Special 3: 十三么
-  if (hand.melds.length <= 1 && isThirteenOrphansCounts(concealedCounts, hand.melds.length)) {
+  if (
+    hand.melds.length <= 1 &&
+    isThirteenOrphansCounts(concealedCounts, hand.melds.length)
+  ) {
     const items: BreakdownItem[] = [];
     addContextAndFlowers(items, false);
     addById(items, 'thirteen_orphans');
@@ -701,10 +772,7 @@ export function analyzeHand(
   );
 
   for (const decomp of regularDecomps) {
-    // Build win-tile placement variants (eye or concealed meld)
-    const variants: {
-      winSlot: 'none' | 'eye' | number;
-    }[] = [];
+    const variants: { winSlot: 'none' | 'eye' | number }[] = [];
 
     if (winIdx >= 0) {
       if (decomp.eye === winIdx) variants.push({ winSlot: 'eye' });
@@ -725,12 +793,15 @@ export function analyzeHand(
       const concealedAnalyzed: AnalyzedMeld[] = decomp.melds.map((m, idx) => {
         let isConc = true;
         if (ctx.winMethod === 'discard' && variant.winSlot === idx) {
-          isConc =
-            m.kind === 'chi' ? settings.winRunCountsAsConcealed : false;
+          isConc = m.kind === 'chi' ? settings.winRunCountsAsConcealed : false;
         }
         const tiles =
           m.kind === 'pon'
-            ? [indexToTileId(m.start), indexToTileId(m.start), indexToTileId(m.start)]
+            ? [
+                indexToTileId(m.start),
+                indexToTileId(m.start),
+                indexToTileId(m.start),
+              ]
             : [
                 indexToTileId(m.start),
                 indexToTileId(m.start + 1),
@@ -768,15 +839,21 @@ export function analyzeHand(
       }
 
       // Single / Dual-pair wait
+      let waitNote: string | null = null;
+      const isDuiPeng =
+        !isSingleWait &&
+        waitTiles !== null &&
+        waitTiles.length === 2 &&
+        waitTiles.includes(decomp.eye) &&
+        typeof variant.winSlot === 'number' &&
+        decomp.melds[variant.winSlot]?.kind === 'pon';
+
       if (isSingleWait) {
         addById(items, 'du_du');
-      } else if (
-        waitTiles &&
-        waitTiles.length === 2 &&
-        typeof variant.winSlot === 'number' &&
-        decomp.melds[variant.winSlot]?.kind === 'pon'
-      ) {
+        waitNote = '單吊／獨獨';
+      } else if (isDuiPeng) {
         addById(items, 'dui_peng');
+        waitNote = '對碰';
       }
 
       // 將眼 (2/5/8 pair)
@@ -788,7 +865,11 @@ export function analyzeHand(
       }
 
       // Suit & honor inventory
-      const allSetsTiles: { idxs: number[]; isConcealed: boolean; groupId: string }[] = [
+      const allSetsTiles: {
+        idxs: number[];
+        isConcealed: boolean;
+        groupId: string;
+      }[] = [
         ...allMelds.map((m) => ({
           idxs: m.tiles.map(tileIndex),
           isConcealed: m.isConcealed,
@@ -798,6 +879,7 @@ export function analyzeHand(
       ];
       const allFlatIdxs = allSetsTiles.flatMap((s) => s.idxs);
       const hasHonor = allFlatIdxs.some(isHonorIdx);
+      const allYao = allFlatIdxs.every(isYaoIdx);
       const suitsUsed = new Set(
         allFlatIdxs.filter((i) => !isHonorIdx(i)).map(suitOf)
       );
@@ -808,8 +890,7 @@ export function analyzeHand(
       }
 
       // 平糊 / 大平
-      const allChi = chiMelds.length === 5;
-      if (allChi) {
+      if (chiMelds.length === 5) {
         const pingOk = settings.strictPingHu
           ? !hasHonor && ctx.winMethod === 'discard' && !isSingleWait
           : true;
@@ -917,8 +998,10 @@ export function analyzeHand(
         addById(items, 'missing_suit');
       }
 
+      // Exclude 缺五 on pure/mixed terminal hands (allYao already implies no 5s)
       if (
         suitsUsed.size > 0 &&
+        !allYao &&
         !allFlatIdxs.some((i) => !isHonorIdx(i) && rankOf(i) === 5)
       ) {
         addById(items, 'no_five');
@@ -928,7 +1011,7 @@ export function analyzeHand(
       if (!allFlatIdxs.some(isYaoIdx)) {
         addById(items, 'all_simples');
       }
-      if (allFlatIdxs.every(isYaoIdx)) {
+      if (allYao) {
         if (hasHonor && allFlatIdxs.some(isTerminalIdx)) {
           addById(items, 'mixed_terminals');
         } else if (!hasHonor) {
@@ -990,10 +1073,12 @@ export function analyzeHand(
 
       // Pungs: 對對糊 / 坎坎糊 / 暗刻
       const concealedPungs = pungMelds.filter((m) => m.isConcealed);
+      // Avoid false 坎坎糊 when winning by discard without marking winTile
       const isKanKan =
         pungMelds.length === 5 &&
         concealedPungs.length === 5 &&
-        (ctx.winMethod === 'self_draw' || variant.winSlot === 'eye' || variant.winSlot === 'none');
+        (ctx.winMethod === 'self_draw' ||
+          (winIdx >= 0 && variant.winSlot === 'eye'));
       if (isKanKan) {
         addById(
           items,
@@ -1073,69 +1158,119 @@ export function analyzeHand(
         if (sP.length === 0) continue;
         const pRanks = sP.map((m) => rankOf(m.start));
         const pureRuns = findConsecutivePungRuns(pRanks);
-        const maxPure = Math.max(0, ...pureRuns);
-        const maxWithEye =
+        const extRuns =
           eyeSuit === s
-            ? Math.max(0, ...findConsecutivePungRuns([...pRanks, eyeRank]))
-            : maxPure;
+            ? findConsecutivePungRuns([...pRanks, eyeRank])
+            : pureRuns;
 
-        if (maxWithEye >= 3 && maxWithEye > maxPure) {
-          addById(
-            items,
-            `small_seq_pung_${Math.min(6, maxWithEye)}`,
-            1,
-            sP.map((m) => m.groupId)
+        let usedEyeExtension = false;
+        const matchedRuns: { start: number; len: number; isSmall: boolean }[] = [];
+
+        if (eyeSuit === s) {
+          const extContainingEye = extRuns.find(
+            (run) => eyeRank >= run.start && eyeRank < run.start + run.len
           );
-        } else if (maxPure >= 3) {
-          addById(
-            items,
-            `seq_pung_${Math.min(5, maxPure)}`,
-            1,
-            sP.map((m) => m.groupId)
-          );
-        } else {
-          doubleTwoSeq += pureRuns.filter((l) => l === 2).length;
+          if (extContainingEye && extContainingEye.len >= 3) {
+            const overlapsLongerOrEqualPure = pureRuns.some(
+              (pr) =>
+                pr.start >= extContainingEye.start &&
+                pr.start + pr.len <= extContainingEye.start + extContainingEye.len &&
+                pr.len >= extContainingEye.len
+            );
+            if (!overlapsLongerOrEqualPure) {
+              usedEyeExtension = true;
+              matchedRuns.push({ ...extContainingEye, isSmall: true });
+            }
+          }
+        }
+
+        for (const pr of pureRuns) {
+          if (
+            usedEyeExtension &&
+            matchedRuns.some(
+              (mr) =>
+                mr.isSmall && pr.start >= mr.start && pr.start + pr.len <= mr.start + mr.len
+            )
+          ) {
+            continue;
+          }
+          if (pr.len >= 3) {
+            matchedRuns.push({ ...pr, isSmall: false });
+          } else if (pr.len === 2) {
+            doubleTwoSeq++;
+          }
+        }
+
+        for (const mr of matchedRuns) {
+          const gIds = sP
+            .filter(
+              (m) =>
+                rankOf(m.start) >= mr.start &&
+                rankOf(m.start) < mr.start + mr.len
+            )
+            .map((m) => m.groupId);
+          if (mr.isSmall) {
+            addById(items, `small_seq_pung_${Math.min(6, mr.len)}`, 1, gIds);
+          } else {
+            addById(items, `seq_pung_${Math.min(5, mr.len)}`, 1, gIds);
+          }
         }
       }
-      if (doubleTwoSeq >= 2) addById(items, 'double_seq_pung_2');
-      else if (doubleTwoSeq === 1) addById(items, 'seq_pung_2');
+      if (doubleTwoSeq >= 2) {
+        addById(items, 'double_seq_pung_2');
+      } else if (doubleTwoSeq === 1) {
+        addById(items, 'seq_pung_2');
+      }
 
-      // 3-suit sequential pungs
-      const mixedSeqInputs = suitedPungs.map((m) => ({
+      // Three-suit sequential pungs (三色連刻)
+      const seqPungItems: {
+        suit: 'm' | 'p' | 's';
+        rank: number;
+        groupId: string;
+        isEye: boolean;
+      }[] = suitedPungs.map((m) => ({
         suit: suitOf(m.start) as 'm' | 'p' | 's',
         rank: rankOf(m.start),
         groupId: m.groupId,
         isEye: false,
       }));
       if (eyeSuit !== 'z') {
-        mixedSeqInputs.push({
+        seqPungItems.push({
           suit: eyeSuit,
           rank: eyeRank,
           groupId: 'eye',
           isEye: true,
         });
       }
-      const mixedSeq = findBestMixedSeqPungs(mixedSeqInputs);
-      if (mixedSeq.len >= 3) {
-        const clamped = Math.min(6, mixedSeq.len);
-        if (mixedSeq.usesEye) {
-          addById(items, `small_3s_seq_${clamped}`, 1, mixedSeq.groupIds);
-        } else if (clamped <= 5) {
-          addById(items, `p3s_seq_${clamped}`, 1, mixedSeq.groupIds);
+      const best3s = findBestThreeSuitSeqPungs(seqPungItems);
+      if (best3s.len >= 3 && best3s.suitCount === 3) {
+        if (best3s.usesEye) {
+          addById(
+            items,
+            `small_3s_seq_${Math.min(6, best3s.len)}`,
+            1,
+            best3s.groupIds
+          );
+        } else {
+          addById(
+            items,
+            `p3s_seq_${Math.min(5, best3s.len)}`,
+            1,
+            best3s.groupIds
+          );
         }
       }
 
-      // Runs (順子類)
-      // 1. Identical runs (一般高 / 雙般高 / 一色三/四同順)
-      let doubleRunPairs = 0;
-      const runExact = new Map<string, AnalyzedMeld[]>();
+      // Identical runs (一般高 / 一色三同順 / 一色四同順 / 雙般高)
+      const exactRunGroups = new Map<number, AnalyzedMeld[]>();
       for (const m of chiMelds) {
-        const key = `${suitOf(m.start)}${rankOf(m.start)}`;
-        runExact.set(key, [...(runExact.get(key) ?? []), m]);
+        exactRunGroups.set(m.start, [...(exactRunGroups.get(m.start) ?? []), m]);
       }
-      for (const grp of runExact.values()) {
-        const allConc = grp.every((m) => m.isConcealed);
+      let twoIdenticalGroups = 0;
+      const twoIdenticalIds: string[] = [];
+      for (const grp of exactRunGroups.values()) {
         if (grp.length === 4) {
+          const allConc = grp.every((m) => m.isConcealed);
           addById(
             items,
             allConc ? 'an_pure_quad_run' : 'ming_pure_quad_run',
@@ -1143,6 +1278,7 @@ export function analyzeHand(
             grp.map((m) => m.groupId)
           );
         } else if (grp.length === 3) {
+          const allConc = grp.every((m) => m.isConcealed);
           addById(
             items,
             allConc ? 'an_pure_triple_run' : 'ming_pure_triple_run',
@@ -1150,215 +1286,237 @@ export function analyzeHand(
             grp.map((m) => m.groupId)
           );
         } else if (grp.length === 2) {
-          doubleRunPairs++;
+          twoIdenticalGroups++;
+          twoIdenticalIds.push(...grp.map((m) => m.groupId));
         }
       }
-      if (doubleRunPairs >= 2) addById(items, 'shuang_ban_gao');
-      else if (doubleRunPairs === 1) addById(items, 'yi_ban_gao');
+      if (twoIdenticalGroups >= 2) {
+        addById(items, 'shuang_ban_gao', 1, twoIdenticalIds);
+      } else if (twoIdenticalGroups === 1) {
+        addById(items, 'yi_ban_gao', 1, twoIdenticalIds);
+      }
 
-      // 2. Same-rank across suits (相逢 / 三相逢 / 四同順 / 五同順 / 雙同順)
-      const runByRank = new Map<number, AnalyzedMeld[]>();
+      // Same-rank runs across suits (相逢 / 三相逢 / 四同順 / 五同順 / 雙同順)
+      const rankRunGroups = new Map<number, AnalyzedMeld[]>();
       for (const m of chiMelds) {
         const rk = rankOf(m.start);
-        runByRank.set(rk, [...(runByRank.get(rk) ?? []), m]);
+        rankRunGroups.set(rk, [...(rankRunGroups.get(rk) ?? []), m]);
       }
-      let twoSuitSameRankCount = 0;
-      for (const grp of runByRank.values()) {
-        const suits = new Set(grp.map((m) => suitOf(m.start)));
-        const allConc = grp.every((m) => m.isConcealed);
-        if (grp.length >= 5 && suits.size >= 2) {
+      let twoSuitSameRunGroups = 0;
+      const twoSuitSameRunIds: string[] = [];
+      for (const grp of rankRunGroups.values()) {
+        const bySuit = new Map<'m' | 'p' | 's', AnalyzedMeld[]>();
+        for (const m of grp) {
+          const s = suitOf(m.start) as 'm' | 'p' | 's';
+          bySuit.set(s, [...(bySuit.get(s) ?? []), m]);
+        }
+        const suitCount = bySuit.size;
+        if (suitCount < 2) continue;
+
+        if (grp.length === 5) {
           addById(
             items,
             'five_same_run',
             1,
             grp.map((m) => m.groupId)
           );
-        } else if (grp.length === 4 && suits.size >= 2) {
+        } else if (grp.length === 4) {
+          const allConc = grp.every((m) => m.isConcealed);
           addById(
             items,
             allConc ? 'an_four_same_run' : 'ming_four_same_run',
             1,
             grp.map((m) => m.groupId)
           );
-        } else if (suits.size === 3) {
+        } else if (suitCount === 3) {
+          const ms = bySuit.get('m')!;
+          const ps = bySuit.get('p')!;
+          const ss = bySuit.get('s')!;
+          let foundConc = false;
+          let pickedIds: string[] = [ms[0].groupId, ps[0].groupId, ss[0].groupId];
+          for (const a of ms) {
+            for (const b of ps) {
+              for (const c of ss) {
+                if (a.isConcealed && b.isConcealed && c.isConcealed) {
+                  foundConc = true;
+                  pickedIds = [a.groupId, b.groupId, c.groupId];
+                  break;
+                }
+              }
+              if (foundConc) break;
+            }
+            if (foundConc) break;
+          }
           addById(
             items,
-            allConc ? 'an_san_xiang_feng' : 'ming_san_xiang_feng',
+            foundConc ? 'an_san_xiang_feng' : 'ming_san_xiang_feng',
             1,
-            grp.map((m) => m.groupId)
+            pickedIds
           );
-        } else if (suits.size === 2) {
-          twoSuitSameRankCount++;
+        } else {
+          twoSuitSameRunGroups++;
+          twoSuitSameRunIds.push(...grp.map((m) => m.groupId));
         }
       }
-      if (twoSuitSameRankCount >= 2) addById(items, 'double_same_run');
-      else if (twoSuitSameRankCount === 1) addById(items, 'xiang_feng');
+      if (twoSuitSameRunGroups >= 2) {
+        addById(items, 'double_same_run', 1, twoSuitSameRunIds);
+      } else if (twoSuitSameRunGroups === 1) {
+        addById(items, 'xiang_feng', 1, twoSuitSameRunIds);
+      }
 
-      // 3. 老少順
+      // Dragons (清龍 / 雜龍)
+      const pureDragon = findBestDragon(chiMelds, true);
+      if (pureDragon.found) {
+        addById(
+          items,
+          pureDragon.allConcealed ? 'an_pure_dragon' : 'ming_pure_dragon',
+          1,
+          pureDragon.groupIds
+        );
+      } else {
+        const mixedDragon = findBestDragon(chiMelds, false);
+        if (mixedDragon.found) {
+          addById(
+            items,
+            mixedDragon.allConcealed ? 'an_mixed_dragon' : 'ming_mixed_dragon',
+            1,
+            mixedDragon.groupIds
+          );
+        }
+      }
+
+      // 老少順 (exclude 1 pair of 123+789 in the suit already used by 清龍)
       let oldYoungRunCount = 0;
       for (const s of ['m', 'p', 's'] as const) {
-        const c1 = chiMelds.filter(
-          (m) => suitOf(m.start) === s && rankOf(m.start) === 1
-        ).length;
-        const c7 = chiMelds.filter(
-          (m) => suitOf(m.start) === s && rankOf(m.start) === 7
-        ).length;
+        const sChis = chiMelds.filter((m) => suitOf(m.start) === s);
+        let c1 = sChis.filter((m) => rankOf(m.start) === 1).length;
+        let c7 = sChis.filter((m) => rankOf(m.start) === 7).length;
+        if (pureDragon.found && pureDragon.suit === s) {
+          c1 = Math.max(0, c1 - 1);
+          c7 = Math.max(0, c7 - 1);
+        }
         oldYoungRunCount += Math.min(c1, c7);
       }
       if (oldYoungRunCount >= 2) addById(items, 'double_old_young_run');
       else if (oldYoungRunCount === 1) addById(items, 'old_young_run');
 
-      // 4. 清龍 / 雜龍
-      let foundPureDragon = false;
-      for (const s of ['m', 'p', 's'] as const) {
-        const c1 = chiMelds.find(
-          (m) => suitOf(m.start) === s && rankOf(m.start) === 1
-        );
-        const c4 = chiMelds.find(
-          (m) => suitOf(m.start) === s && rankOf(m.start) === 4
-        );
-        const c7 = chiMelds.find(
-          (m) => suitOf(m.start) === s && rankOf(m.start) === 7
-        );
-        if (c1 && c4 && c7) {
-          foundPureDragon = true;
-          const grp = [c1, c4, c7];
-          const allConc = grp.every((m) => m.isConcealed);
-          addById(
-            items,
-            allConc ? 'an_pure_dragon' : 'ming_pure_dragon',
-            1,
-            grp.map((m) => m.groupId)
-          );
-          break;
+      // Step chains (步高: step = 1)
+      const pureStep = findBestStepChain(chiMelds, 1, 'pure');
+      const mixedStep = findBestStepChain(chiMelds, 1, 'mixed');
+      const pureStepId =
+        pureStep.len >= 3
+          ? `${pureStep.allConcealed ? 'an' : 'ming'}_pure_step${Math.min(5, pureStep.len)}`
+          : null;
+      const mixedStepId =
+        mixedStep.len >= 3
+          ? `${mixedStep.allConcealed ? 'an' : 'ming'}_mixed_step${Math.min(5, mixedStep.len)}`
+          : null;
+
+      if (pureStepId && mixedStepId) {
+        if (ruleFaanOf(pureStepId) >= ruleFaanOf(mixedStepId)) {
+          addById(items, pureStepId, 1, pureStep.groupIds);
+        } else {
+          addById(items, mixedStepId, 1, mixedStep.groupIds);
         }
+      } else if (pureStepId) {
+        addById(items, pureStepId, 1, pureStep.groupIds);
+      } else if (mixedStepId) {
+        addById(items, mixedStepId, 1, mixedStep.groupIds);
       }
-      if (!foundPureDragon) {
-        const sOrders: ('m' | 'p' | 's')[][] = [
-          ['m', 'p', 's'],
-          ['m', 's', 'p'],
-          ['p', 'm', 's'],
-          ['p', 's', 'm'],
-          ['s', 'm', 'p'],
-          ['s', 'p', 'm'],
-        ];
-        for (const [s1, s2, s3] of sOrders) {
-          const c1 = chiMelds.find(
-            (m) => suitOf(m.start) === s1 && rankOf(m.start) === 1
-          );
-          const c4 = chiMelds.find(
-            (m) => suitOf(m.start) === s2 && rankOf(m.start) === 4
-          );
-          const c7 = chiMelds.find(
-            (m) => suitOf(m.start) === s3 && rankOf(m.start) === 7
-          );
-          if (c1 && c4 && c7) {
-            const grp = [c1, c4, c7];
-            const allConc = grp.every((m) => m.isConcealed);
-            addById(
-              items,
-              allConc ? 'an_mixed_dragon' : 'ming_mixed_dragon',
-              1,
-              grp.map((m) => m.groupId)
-            );
-            break;
+
+      // +2 Chains (連環套 / 清金門橋: step = 2)
+      const pureChain = findBestStepChain(chiMelds, 2, 'pure');
+      const mixedChain = findBestStepChain(chiMelds, 2, 'mixed');
+      const pureChainId =
+        pureChain.len >= 3
+          ? pureChain.allConcealed
+            ? 'an_golden_bridge'
+            : 'ming_golden_bridge'
+          : null;
+      const mixedChainId =
+        mixedChain.len >= 3
+          ? mixedChain.allConcealed
+            ? 'an_chain'
+            : 'ming_chain'
+          : null;
+
+      if (pureChainId && mixedChainId) {
+        if (ruleFaanOf(pureChainId) >= ruleFaanOf(mixedChainId)) {
+          addById(items, pureChainId, 1, pureChain.groupIds);
+        } else {
+          addById(items, mixedChainId, 1, mixedChain.groupIds);
+        }
+      } else if (pureChainId) {
+        addById(items, pureChainId, 1, pureChain.groupIds);
+      } else if (mixedChainId) {
+        addById(items, mixedChainId, 1, mixedChain.groupIds);
+      }
+
+      // 四歸二 / 四歸三 / 四歸四 / 八歸 / 十二歸 (non-kong sets only)
+      const nonKongSets: {
+        idxs: number[];
+        isConcealed: boolean;
+        groupId: string;
+      }[] = [
+        ...allMelds
+          .filter((m) => m.kind !== 'open_kong' && m.kind !== 'closed_kong')
+          .map((m) => ({
+            idxs: m.tiles.map(tileIndex),
+            isConcealed: m.isConcealed,
+            groupId: m.groupId,
+          })),
+        { idxs: [eyeIdx, eyeIdx], isConcealed: true, groupId: 'eye' },
+      ];
+
+      const fourInfos: {
+        setsCount: number;
+        allConc: boolean;
+        gIds: string[];
+      }[] = [];
+      for (let t = 0; t < 27; t++) {
+        let totalInNonKong = 0;
+        let setsCount = 0;
+        let allConc = true;
+        const gIds: string[] = [];
+        for (const s of nonKongSets) {
+          const hits = s.idxs.filter((x) => x === t).length;
+          if (hits > 0) {
+            totalInNonKong += hits;
+            setsCount++;
+            if (!s.isConcealed) allConc = false;
+            if (s.groupId !== 'eye') gIds.push(s.groupId);
           }
+        }
+        if (totalInNonKong === 4 && setsCount >= 2 && setsCount <= 4) {
+          fourInfos.push({ setsCount, allConc, gIds });
         }
       }
 
-      // 5. Step chains (三/四/五步高) & +2 chains (連環套 / 清金門橋)
-      const stepChain = findBestMixedStepChain(chiMelds, 1);
-      if (stepChain.len >= 3) {
-        const clamped = Math.min(5, stepChain.len);
-        const prefix = stepChain.allConcealed ? 'an' : 'ming';
-        const kind = stepChain.pure ? 'pure' : 'mixed';
+      if (fourInfos.length >= 3 && fourInfos.every((f) => f.setsCount === 2)) {
         addById(
           items,
-          `${prefix}_${kind}_step${clamped}`,
+          'twelve_gui',
           1,
-          stepChain.groupIds
+          Array.from(new Set(fourInfos.flatMap((f) => f.gIds)))
         );
-      }
-
-      let foundBridge = false;
-      for (const s of ['m', 'p', 's'] as const) {
-        const b1 = chiMelds.find(
-          (m) => suitOf(m.start) === s && rankOf(m.start) === 1
+      } else if (
+        fourInfos.length === 2 &&
+        fourInfos.every((f) => f.setsCount === 2)
+      ) {
+        addById(
+          items,
+          'eight_gui',
+          1,
+          Array.from(new Set(fourInfos.flatMap((f) => f.gIds)))
         );
-        const b3 = chiMelds.find(
-          (m) => suitOf(m.start) === s && rankOf(m.start) === 3
-        );
-        const b5 = chiMelds.find(
-          (m) => suitOf(m.start) === s && rankOf(m.start) === 5
-        );
-        const b7 = chiMelds.find(
-          (m) => suitOf(m.start) === s && rankOf(m.start) === 7
-        );
-        if (b1 && b3 && b5 && b7) {
-          foundBridge = true;
-          const grp = [b1, b3, b5, b7];
-          const allConc = grp.every((m) => m.isConcealed);
-          addById(
-            items,
-            allConc ? 'an_golden_bridge' : 'ming_golden_bridge',
-            1,
-            grp.map((m) => m.groupId)
-          );
-          break;
+      } else {
+        for (const f of fourInfos) {
+          const prefix = f.allConc ? 'an' : 'ming';
+          addById(items, `${prefix}_four_in_${f.setsCount}`, 1, f.gIds);
         }
       }
-      if (!foundBridge) {
-        const plus2 = findBestMixedStepChain(chiMelds, 2);
-        if (plus2.len >= 3) {
-          addById(
-            items,
-            plus2.allConcealed ? 'an_chain' : 'ming_chain',
-            1,
-            plus2.groupIds
-          );
-        }
-      }
-
-      // 6. 四歸二/三/四, 八歸, 十二歸 (exclude kongs)
-      const nonKongSets = allSetsTiles.filter((_, idx) => {
-        if (idx >= allMelds.length) return true; // eye
-        const mk = allMelds[idx].kind;
-        return mk === 'chi' || mk === 'pon';
-      });
-      let guiCount = 0;
-      for (let t = 0; t < 34; t++) {
-        let occ = 0;
-        const holdingSets: { isConcealed: boolean; groupId: string }[] = [];
-        for (const s of nonKongSets) {
-          const hits = s.idxs.filter((i) => i === t).length;
-          if (hits > 0) {
-            occ += hits;
-            holdingSets.push({ isConcealed: s.isConcealed, groupId: s.groupId });
-          }
-        }
-        if (occ === 4 && holdingSets.length >= 2) {
-          guiCount++;
-          const clampedSets = Math.min(4, holdingSets.length);
-          const allConc = holdingSets.every((s) => s.isConcealed);
-          const id = `${allConc ? 'an' : 'ming'}_four_in_${clampedSets}`;
-          addById(
-            items,
-            id,
-            1,
-            holdingSets.map((s) => s.groupId).filter((g) => g !== 'eye')
-          );
-        }
-      }
-      if (guiCount >= 3) addById(items, 'twelve_gui');
-      else if (guiCount === 2) addById(items, 'eight_gui');
 
       const totalFaan = round2(items.reduce((s, x) => s + x.subtotal, 0));
-      let waitNote: string | null = null;
-      if (isSingleWait) waitNote = '獨獨';
-      else if (waitTiles && waitTiles.length > 1) {
-        waitNote = `${waitTiles.length} 飛聴`;
-      }
-
       candidates.push({
         status: 'ok',
         shape: 'standard',
@@ -1374,21 +1532,20 @@ export function analyzeHand(
   }
 
   if (candidates.length === 0) {
-    const partial: BreakdownItem[] = [];
-    addContextAndFlowers(partial, true);
     return {
       status: 'invalid',
       shape: null,
       effectiveCount,
       remaining: 0,
-      totalFaan: round2(partial.reduce((s, x) => s + x.subtotal, 0)),
-      items: partial,
+      totalFaan: 0,
+      items: [],
       detectedEye: null,
-      detectedMelds: userAnalyzedMelds,
+      detectedMelds: [],
       waitNote: null,
     };
   }
 
+  // Pick the highest-scoring valid decomposition
   candidates.sort((a, b) => b.totalFaan - a.totalFaan);
   return candidates[0];
 }

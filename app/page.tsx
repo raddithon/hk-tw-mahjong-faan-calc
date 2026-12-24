@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { RuleTableEditor } from '@/components/RuleTableEditor';
+import { ScoreboardTab } from '@/components/ScoreboardTab';
 import { TileCalculator } from '@/components/TileCalculator';
 import {
   cloneDefaultRules,
@@ -13,6 +14,14 @@ import {
   type CalcSettings,
   type RuleItem,
 } from '@/lib/rules';
+import {
+  getScoreSnapshot,
+  parseScoreState,
+  saveScoreState,
+  subscribeScoreState,
+  type PendingScoreDraft,
+  type ScoreboardState,
+} from '@/lib/scoreboard';
 import { createEmptyHand, type HandData } from '@/lib/tiles';
 
 export default function HomePage() {
@@ -28,9 +37,21 @@ export default function HomePage() {
     () => null
   );
 
+  const rawScore = useSyncExternalStore(
+    subscribeScoreState,
+    getScoreSnapshot,
+    () => null
+  );
+
   const state = useMemo(() => parseStoredState(rawState), [rawState]);
-  const [tab, setTab] = useState<'calc' | 'setup'>('calc');
+  const scoreState = useMemo(() => parseScoreState(rawScore), [rawScore]);
+
+  const [tab, setTab] = useState<'calc' | 'score' | 'setup'>('calc');
   const [hand, setHand] = useState<HandData>(() => createEmptyHand());
+  const [calcResetKey, setCalcResetKey] = useState(0);
+  const [pendingDraft, setPendingDraft] = useState<PendingScoreDraft | null>(
+    null
+  );
 
   useEffect(() => {
     if (isHydrated) {
@@ -71,6 +92,20 @@ export default function HomePage() {
     });
   }
 
+  function handleUpdateScore(next: ScoreboardState) {
+    saveScoreState(next);
+  }
+
+  function handleSendToScore(draft: PendingScoreDraft) {
+    setPendingDraft(draft);
+    setTab('score');
+  }
+
+  function handleClearHand() {
+    setHand(createEmptyHand());
+    setCalcResetKey((k) => k + 1);
+  }
+
   return (
     <main className="mx-auto min-h-screen max-w-2xl px-4 pt-5">
       <header className="flex items-center justify-between border-b border-emerald-800 pb-3.5">
@@ -80,8 +115,8 @@ export default function HomePage() {
           </h1>
           <p className="mt-0.5 text-xs text-emerald-300/80">
             {isZh
-              ? '點牌自動算番 · 區分明／暗 · 可自訂番數表'
-              : 'Tap tiles to score · Open vs Concealed · Custom rules'}
+              ? '點牌自動算番 · 四人記分結算 · 可自訂番數表'
+              : 'Tap tiles to score · 4-player ledger · Custom rules'}
           </p>
         </div>
 
@@ -100,11 +135,11 @@ export default function HomePage() {
         </button>
       </header>
 
-      <nav className="my-3.5 grid grid-cols-2 gap-1.5 rounded-2xl border border-emerald-800 bg-emerald-900/50 p-1">
+      <nav className="my-3.5 grid grid-cols-3 gap-1.5 rounded-2xl border border-emerald-800 bg-emerald-900/50 p-1">
         <button
           type="button"
           onClick={() => setTab('calc')}
-          className={`rounded-xl py-2 text-sm font-bold transition ${
+          className={`rounded-xl py-2 text-xs font-bold transition sm:text-sm ${
             tab === 'calc'
               ? 'bg-amber-400 text-emerald-950 shadow-sm'
               : 'text-emerald-200 hover:bg-emerald-800/70'
@@ -114,25 +149,54 @@ export default function HomePage() {
         </button>
         <button
           type="button"
+          onClick={() => setTab('score')}
+          className={`relative rounded-xl py-2 text-xs font-bold transition sm:text-sm ${
+            tab === 'score'
+              ? 'bg-amber-400 text-emerald-950 shadow-sm'
+              : 'text-emerald-200 hover:bg-emerald-800/70'
+          }`}
+        >
+          {isZh ? '記分表' : 'Scoreboard'}
+          {scoreState.records.length > 0 && tab !== 'score' && (
+            <span className="ml-1 rounded-full bg-emerald-950 px-1.5 py-0.5 text-[10px] font-bold text-amber-300 tabular-nums">
+              {scoreState.records.length}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
           onClick={() => setTab('setup')}
-          className={`rounded-xl py-2 text-sm font-bold transition ${
+          className={`rounded-xl py-2 text-xs font-bold transition sm:text-sm ${
             tab === 'setup'
               ? 'bg-amber-400 text-emerald-950 shadow-sm'
               : 'text-emerald-200 hover:bg-emerald-800/70'
           }`}
         >
-          {isZh ? '開局番數表設定' : 'Faan Table Setup'}
+          {isZh ? '番數設定' : 'Rules'}
         </button>
       </nav>
 
       {tab === 'calc' ? (
         <TileCalculator
+          key={calcResetKey}
           lang={state.lang}
           rules={state.rules}
           settings={state.settings}
           hand={hand}
           onChangeHand={setHand}
-          onClearHand={() => setHand(createEmptyHand())}
+          onClearHand={handleClearHand}
+          onOpenSetup={() => setTab('setup')}
+          onSendToScore={handleSendToScore}
+        />
+      ) : tab === 'score' ? (
+        <ScoreboardTab
+          lang={state.lang}
+          settings={state.settings}
+          state={scoreState}
+          draft={pendingDraft}
+          onUpdateState={handleUpdateScore}
+          onDismissDraft={() => setPendingDraft(null)}
+          onClearHandAfterSave={handleClearHand}
           onOpenSetup={() => setTab('setup')}
         />
       ) : (
