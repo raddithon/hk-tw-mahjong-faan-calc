@@ -23,6 +23,7 @@ interface ScoreboardTabProps {
   state: ScoreboardState;
   draft: PendingScoreDraft | null;
   onUpdateState: (next: ScoreboardState) => void;
+  onUpdateSettings: (next: CalcSettings) => void;
   onDismissDraft: () => void;
   onClearHandAfterSave: () => void;
   onOpenSetup: () => void;
@@ -54,6 +55,7 @@ export function ScoreboardTab({
   state,
   draft,
   onUpdateState,
+  onUpdateSettings,
   onDismissDraft,
   onClearHandAfterSave,
   onOpenSetup,
@@ -61,6 +63,10 @@ export function ScoreboardTab({
   const isZh = lang === 'zh-HK';
   const [editingPlayer, setEditingPlayer] = useState<number | null>(null);
   const [nameInput, setNameInput] = useState('');
+  const [editingStakes, setEditingStakes] = useState(false);
+  const [baseInput, setBaseInput] = useState('');
+  const [perFaanInput, setPerFaanInput] = useState('');
+  const [showPayoutInput, setShowPayoutInput] = useState(false);
   const [copied, setCopied] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
 
@@ -117,10 +123,30 @@ export function ScoreboardTab({
     setEditingPlayer(null);
   }
 
-  function handleSaveRecord(
-    record: RoundRecord,
-    clearHand: boolean
-  ) {
+  function toggleEditStakes() {
+    if (!editingStakes) {
+      setBaseInput(String(settings.baseMoney));
+      setPerFaanInput(String(settings.perFaan));
+      setShowPayoutInput(settings.showPayout);
+      setEditingStakes(true);
+    } else {
+      setEditingStakes(false);
+    }
+  }
+
+  function commitEditStakes() {
+    const nextBase = Math.max(0, parseNum(baseInput));
+    const nextPerFaan = Math.max(0, parseNum(perFaanInput));
+    onUpdateSettings({
+      ...settings,
+      baseMoney: nextBase,
+      perFaan: nextPerFaan,
+      showPayout: showPayoutInput,
+    });
+    setEditingStakes(false);
+  }
+
+  function handleSaveRecord(record: RoundRecord, clearHand: boolean) {
     const nextClock = advanceRoundState(state, record.dealerAction);
     onUpdateState({
       ...state,
@@ -248,14 +274,108 @@ export function ScoreboardTab({
 
           <button
             type="button"
-            onClick={onOpenSetup}
-            className="text-[11px] font-semibold text-amber-300 hover:text-amber-200"
+            onClick={toggleEditStakes}
+            title={
+              isZh
+                ? '點擊修改底／每番金額'
+                : 'Tap to edit base & per-faan stakes'
+            }
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold transition active:scale-95 ${
+              editingStakes
+                ? 'border-amber-400 bg-amber-400 text-emerald-950'
+                : 'border-amber-400/40 bg-emerald-950/70 text-amber-300 hover:border-amber-400 hover:bg-emerald-900'
+            }`}
           >
-            {isZh
-              ? `底 $${settings.baseMoney} · 每番 $${settings.perFaan}`
-              : `$${settings.baseMoney} + $${settings.perFaan}/F`}
+            <span>
+              {isZh
+                ? `底 $${settings.baseMoney} · 每番 $${settings.perFaan}`
+                : `$${settings.baseMoney} + $${settings.perFaan}/F`}
+            </span>
+            <span className="text-[10px] opacity-80">
+              {editingStakes ? '×' : '✎'}
+            </span>
           </button>
         </div>
+
+        {editingStakes && (
+          <div className="rounded-xl border border-amber-400/40 bg-emerald-950/90 p-2.5">
+            <div className="grid grid-cols-2 gap-2">
+              <label className="block">
+                <span className="mb-1 block text-[10px] font-semibold text-emerald-200">
+                  {isZh ? '底（$）' : 'Base ($)'}
+                </span>
+                <input
+                  autoFocus
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  step="any"
+                  value={baseInput}
+                  onChange={(e) => setBaseInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') commitEditStakes();
+                    if (e.key === 'Escape') setEditingStakes(false);
+                  }}
+                  className="w-full rounded-lg border border-emerald-700 bg-emerald-900 px-2.5 py-1.5 text-sm font-bold text-amber-300 tabular-nums outline-none focus:border-amber-400"
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-[10px] font-semibold text-emerald-200">
+                  {isZh ? '每番（$）' : 'Per Faan ($)'}
+                </span>
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  step="any"
+                  value={perFaanInput}
+                  onChange={(e) => setPerFaanInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') commitEditStakes();
+                    if (e.key === 'Escape') setEditingStakes(false);
+                  }}
+                  className="w-full rounded-lg border border-emerald-700 bg-emerald-900 px-2.5 py-1.5 text-sm font-bold text-amber-300 tabular-nums outline-none focus:border-amber-400"
+                />
+              </label>
+            </div>
+
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+              <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-emerald-200">
+                <input
+                  type="checkbox"
+                  checked={showPayoutInput}
+                  onChange={(e) => setShowPayoutInput(e.target.checked)}
+                  className="accent-amber-400"
+                />
+                {isZh ? '於計番頁顯示金額' : 'Show $ in Tile Board'}
+              </label>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={onOpenSetup}
+                  className="rounded-lg px-2 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-900 hover:text-amber-200"
+                >
+                  {isZh ? '番數設定' : 'Rules'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingStakes(false)}
+                  className="rounded-lg border border-emerald-700 bg-emerald-900/70 px-2.5 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-800"
+                >
+                  {isZh ? '取消' : 'Cancel'}
+                </button>
+                <button
+                  type="button"
+                  onClick={commitEditStakes}
+                  className="rounded-lg bg-amber-400 px-3 py-1 text-[11px] font-bold text-emerald-950 hover:bg-amber-300 active:scale-95"
+                >
+                  {isZh ? '儲存' : 'Save'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
 
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           {state.players.map((name, idx) => {
@@ -411,7 +531,9 @@ export function ScoreboardTab({
 
           {transfers.length === 0 ? (
             <p className="text-xs text-emerald-300/65">
-              {isZh ? '四家已打和，無須轉帳。' : 'All settled — no transfers needed.'}
+              {isZh
+                ? '四家已打和，無須轉帳。'
+                : 'All settled — no transfers needed.'}
             </p>
           ) : (
             <ul className="space-y-1.5">
@@ -475,14 +597,23 @@ export function ScoreboardTab({
                         #{num}
                       </span>
                       <span className="rounded bg-amber-400/20 px-1.5 py-0.5 font-bold text-amber-200">
-                        {isZh ? KIND_LABELS[rec.kind].zh : KIND_LABELS[rec.kind].en}
+                        {isZh
+                          ? KIND_LABELS[rec.kind].zh
+                          : KIND_LABELS[rec.kind].en}
                       </span>
-                      <span className="text-emerald-200/80">{rec.roundLabel}</span>
+                      <span className="text-emerald-200/80">
+                        {rec.roundLabel}
+                      </span>
                     </div>
                     {rec.winners.length > 0 && (
                       <span className="font-semibold text-emerald-300 tabular-nums">
                         {rec.winners
-                          .map((w) => `${state.players[w.playerIdx]} ${w.faan}${isZh ? '番' : 'F'}`)
+                          .map(
+                            (w) =>
+                              `${state.players[w.playerIdx]} ${w.faan}${
+                                isZh ? '番' : 'F'
+                              }`
+                          )
                           .join(' · ')}
                       </span>
                     )}
@@ -573,7 +704,12 @@ function ScoreEntryForm({
           matchedSeatIdx,
           [0, 1, 2, 3].find((i) => i !== initialLoser && i !== matchedSeatIdx)!,
         ]
-      : [matchedSeatIdx, (initialLoser + 1) % 4 === matchedSeatIdx ? (initialLoser + 2) % 4 : (initialLoser + 1) % 4];
+      : [
+          matchedSeatIdx,
+          (initialLoser + 1) % 4 === matchedSeatIdx
+            ? (initialLoser + 2) % 4
+            : (initialLoser + 1) % 4,
+        ];
 
   const [kind, setKind] = useState<RoundKind>(initialKind);
   const [winnerIdx, setWinnerIdx] = useState<number>(matchedSeatIdx);
@@ -582,7 +718,9 @@ function ScoreEntryForm({
   const [customAmtStr, setCustomAmtStr] = useState<string>('');
   const [multiWinners, setMultiWinners] = useState<number[]>(initialMultiWinners);
   const [multiFaan, setMultiFaan] = useState<string[]>(() =>
-    [0, 1, 2, 3].map((i) => (draft && i === matchedSeatIdx ? String(draft.faan) : '10'))
+    [0, 1, 2, 3].map((i) =>
+      draft && i === matchedSeatIdx ? String(draft.faan) : '10'
+    )
   );
   const [adjustStrs, setAdjustStrs] = useState<[string, string, string, string]>([
     '0',
@@ -591,12 +729,9 @@ function ScoreEntryForm({
     '0',
   ]);
   const [useOverride, setUseOverride] = useState(false);
-  const [overrideStrs, setOverrideStrs] = useState<[string, string, string, string]>([
-    '0',
-    '0',
-    '0',
-    '0',
-  ]);
+  const [overrideStrs, setOverrideStrs] = useState<
+    [string, string, string, string]
+  >(['0', '0', '0', '0']);
   const [note, setNote] = useState<string>(draft ? draft.summary : '');
   const [manualDealerAction, setManualDealerAction] =
     useState<DealerAction | null>(null);
@@ -643,7 +778,17 @@ function ScoreEntryForm({
       ];
     }
     return d;
-  }, [kind, winnerIdx, loserIdx, unitAmount, multiWinners, multiFaan, adjustStrs, settings.baseMoney, settings.perFaan]);
+  }, [
+    kind,
+    winnerIdx,
+    loserIdx,
+    unitAmount,
+    multiWinners,
+    multiFaan,
+    adjustStrs,
+    settings.baseMoney,
+    settings.perFaan,
+  ]);
 
   const effectiveDeltas: [number, number, number, number] =
     useOverride && kind !== 'draw' && kind !== 'adjust'
@@ -840,7 +985,14 @@ function ScoreEntryForm({
       {/* Round Kind Selector */}
       <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6">
         {(
-          ['discard', 'self_draw', 'multi_win', 'bao', 'draw', 'adjust'] as RoundKind[]
+          [
+            'discard',
+            'self_draw',
+            'multi_win',
+            'bao',
+            'draw',
+            'adjust',
+          ] as RoundKind[]
         ).map((k) => (
           <button
             key={k}
@@ -986,7 +1138,9 @@ function ScoreEntryForm({
 
           <div>
             <p className="mb-1 text-[11px] font-semibold text-emerald-200">
-              {isZh ? '點選 2–3 位贏家及各自番數' : 'Pick 2–3 winners & their faan'}
+              {isZh
+                ? '點選 2–3 位贏家及各自番數'
+                : 'Pick 2–3 winners & their faan'}
             </p>
             <div className="space-y-1.5">
               {state.players.map((p, idx) => {
@@ -1020,7 +1174,9 @@ function ScoreEntryForm({
                           className="w-20 rounded-lg border border-emerald-700 bg-emerald-950 px-2 py-1 text-xs font-bold text-amber-300 tabular-nums outline-none focus:border-amber-400"
                         />
                         <span className="text-[11px] text-emerald-200/80 tabular-nums">
-                          {isZh ? `番 → +$${calcAutoAmount(wf)}` : `F → +$${calcAutoAmount(wf)}`}
+                          {isZh
+                            ? `番 → +$${calcAutoAmount(wf)}`
+                            : `F → +$${calcAutoAmount(wf)}`}
                         </span>
                       </>
                     )}
@@ -1119,7 +1275,9 @@ function ScoreEntryForm({
           value={note}
           onChange={(e) => setNote(e.target.value)}
           placeholder={
-            isZh ? '備註／牌型（選填，例：門叮、清一色）' : 'Note / hand summary (optional)'
+            isZh
+              ? '備註／牌型（選填，例：門叮、清一色）'
+              : 'Note / hand summary (optional)'
           }
           className="w-full rounded-lg border border-emerald-700 bg-emerald-950/80 px-2.5 py-1.5 text-xs text-white placeholder:text-emerald-300/45 outline-none focus:border-amber-400"
         />

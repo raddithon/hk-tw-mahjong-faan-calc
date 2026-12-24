@@ -195,6 +195,7 @@ export default function HomePage() {
           state={scoreState}
           draft={pendingDraft}
           onUpdateState={handleUpdateScore}
+          onUpdateSettings={handleUpdateSettings}
           onDismissDraft={() => setPendingDraft(null)}
           onClearHandAfterSave={handleClearHand}
           onOpenSetup={() => setTab('setup')}
