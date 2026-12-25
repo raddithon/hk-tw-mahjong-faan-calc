@@ -3,10 +3,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   advanceRoundState,
+  BONUS_PRESET_ORDER,
+  cloneBonusConfig,
+  computeBonusDeltas,
   computeSettlement,
   computeTotals,
+  DEFAULT_BONUS_CONFIG,
+  getBonusUnitAmount,
   getRoundWind,
   getSeatWind,
+  type BonusConfig,
+  type BonusDirection,
+  type BonusPresetId,
+  type BonusUnitMode,
   type DealerAction,
   type PendingScoreDraft,
   type RoundKind,
@@ -35,7 +44,50 @@ const KIND_LABELS: Record<RoundKind, { zh: string; en: string }> = {
   multi_win: { zh: '雙/三響', en: 'Multi-Win' },
   bao: { zh: '包牌', en: 'Bao (3×)' },
   draw: { zh: '流局', en: 'Draw' },
+  bonus: { zh: '即收', en: 'Bonus' },
   adjust: { zh: '自由調整', en: 'Adjust' },
+};
+
+const BONUS_META: Record<
+  BonusPresetId,
+  { zh: string; en: string; descZh: string; descEn: string }
+> = {
+  closed_kong: {
+    zh: '暗槓',
+    en: 'C. Kong',
+    descZh: '暗槓即時收付',
+    descEn: 'Concealed kong instant payout',
+  },
+  chase_hit: {
+    zh: '追打',
+    en: 'Chase',
+    descZh: '追打即時收付',
+    descEn: 'Chase discard instant payout',
+  },
+  chase_miss: {
+    zh: '追唔到',
+    en: 'No Chase',
+    descZh: '追唔到即時收付',
+    descEn: 'Missed chase instant payout',
+  },
+  flower_set: {
+    zh: '一台花',
+    en: 'Flw Set',
+    descZh: '春夏秋冬／梅蘭竹菊',
+    descEn: 'Full season or plant set',
+  },
+  flower_1234: {
+    zh: '花齊1234',
+    en: 'Flw 1-4',
+    descZh: '唔係一台但齊 1234',
+    descEn: 'Mixed 1-2-3-4 flower numbers',
+  },
+};
+
+const DIRECTION_LABELS: Record<BonusDirection, { zh: string; en: string }> = {
+  collect_3: { zh: '位位畀', en: 'All 3 pay' },
+  pay_3: { zh: '賠3家', en: 'Pays 3' },
+  one_to_one: { zh: '1對1', en: '1-to-1' },
 };
 
 function fmtSigned(v: number): string {
@@ -157,6 +209,20 @@ export function ScoreboardTab({
     if (clearHand) onClearHandAfterSave();
   }
 
+  function handleSaveBonusRecord(record: RoundRecord) {
+    onUpdateState({
+      ...state,
+      records: [record, ...state.records],
+    });
+  }
+
+  function handleUpdateBonusConfig(nextConfig: BonusConfig) {
+    onUpdateState({
+      ...state,
+      bonusConfig: cloneBonusConfig(nextConfig),
+    });
+  }
+
   function handleUndoLast() {
     if (state.records.length === 0) return;
     const [latest, ...rest] = state.records;
@@ -189,8 +255,8 @@ export function ScoreboardTab({
   async function handleCopySummary() {
     const lines: string[] = [
       isZh
-        ? `🀄 台灣麻雀戰績（共 ${state.records.length} 局）`
-        : `🀄 TW Mahjong Scoreboard (${state.records.length} hands)`,
+        ? `🀄 台灣麻雀戰績（共 ${state.records.length} 筆紀錄）`
+        : `🀄 TW Mahjong Scoreboard (${state.records.length} entries)`,
       isZh
         ? `收費：底 $${settings.baseMoney} / 每番 $${settings.perFaan}`
         : `Stakes: Base $${settings.baseMoney} / $${settings.perFaan} per Faan`,
@@ -477,7 +543,16 @@ export function ScoreboardTab({
         </p>
       </section>
 
-      {/* 2. Round Entry Form (keyed by draft.id so calculator drafts pre-fill cleanly without useEffect) */}
+      {/* 2. Quick Instant Payouts (暗槓 / 追打 / 追唔到 / 一台花 / 花齊1234) */}
+      <InstantBonusPanel
+        isZh={isZh}
+        settings={settings}
+        state={state}
+        onSaveBonus={handleSaveBonusRecord}
+        onUpdateBonusConfig={handleUpdateBonusConfig}
+      />
+
+      {/* 3. Round Entry Form (keyed by draft.id so calculator drafts pre-fill cleanly without useEffect) */}
       <ScoreEntryForm
         key={draft ? `draft-${draft.id}` : 'idle-entry'}
         isZh={isZh}
@@ -488,7 +563,7 @@ export function ScoreboardTab({
         onDismissDraft={onDismissDraft}
       />
 
-      {/* 3. Settlement & Share Card */}
+      {/* 4. Settlement & Share Card */}
       {state.records.length > 0 && (
         <section className="rounded-2xl border border-amber-400/40 bg-emerald-950 p-3.5">
           <div className="mb-2 flex items-center justify-between gap-2">
@@ -557,7 +632,7 @@ export function ScoreboardTab({
         </section>
       )}
 
-      {/* 4. Round History */}
+      {/* 5. Round History */}
       <section className="rounded-2xl border border-emerald-800 bg-emerald-900/60 p-3">
         <div className="mb-2 flex items-center justify-between gap-2">
           <h2 className="text-xs font-bold text-white">
@@ -571,7 +646,7 @@ export function ScoreboardTab({
               onClick={handleUndoLast}
               className="rounded-lg border border-rose-400/40 bg-rose-950/40 px-2.5 py-1 text-[11px] font-bold text-rose-200 hover:bg-rose-900/50"
             >
-              {isZh ? '撤銷上一局' : 'Undo Last'}
+              {isZh ? '撤銷上一筆' : 'Undo Last'}
             </button>
           )}
         </div>
@@ -586,17 +661,28 @@ export function ScoreboardTab({
           <ul className="space-y-2">
             {state.records.map((rec, i) => {
               const num = state.records.length - i;
+              const isBonus = rec.kind === 'bonus';
               return (
                 <li
                   key={rec.id}
-                  className="rounded-xl border border-emerald-800 bg-emerald-950/70 p-2.5"
+                  className={`rounded-xl border p-2.5 ${
+                    isBonus
+                      ? 'border-sky-400/30 bg-sky-950/30'
+                      : 'border-emerald-800 bg-emerald-950/70'
+                  }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="font-bold text-emerald-300/70 tabular-nums">
                         #{num}
                       </span>
-                      <span className="rounded bg-amber-400/20 px-1.5 py-0.5 font-bold text-amber-200">
+                      <span
+                        className={`rounded px-1.5 py-0.5 font-bold ${
+                          isBonus
+                            ? 'bg-sky-400/20 text-sky-200'
+                            : 'bg-amber-400/20 text-amber-200'
+                        }`}
+                      >
                         {isZh
                           ? KIND_LABELS[rec.kind].zh
                           : KIND_LABELS[rec.kind].en}
@@ -620,7 +706,7 @@ export function ScoreboardTab({
                   </div>
 
                   {rec.note && (
-                    <p className="mt-1 text-[11px] text-emerald-200/75">
+                    <p className="mt-1 text-[11px] text-emerald-200/80">
                       {rec.note}
                     </p>
                   )}
@@ -658,6 +744,632 @@ export function ScoreboardTab({
         )}
       </section>
     </div>
+  );
+}
+
+/* ---------- Instant Mid-Hand Bonus Panel ---------- */
+
+function InstantBonusPanel({
+  isZh,
+  settings,
+  state,
+  onSaveBonus,
+  onUpdateBonusConfig,
+}: {
+  isZh: boolean;
+  settings: CalcSettings;
+  state: ScoreboardState;
+  onSaveBonus: (record: RoundRecord) => void;
+  onUpdateBonusConfig: (next: BonusConfig) => void;
+}) {
+  const bonusConfig = state.bonusConfig ?? DEFAULT_BONUS_CONFIG;
+
+  const [selectedId, setSelectedId] = useState<BonusPresetId | null>(null);
+  const [actorIdx, setActorIdx] = useState<number>(state.dealerIdx);
+  const [counterpartyIdx, setCounterpartyIdx] = useState<number>(
+    (state.dealerIdx + 1) % 4
+  );
+  const [directionOverride, setDirectionOverride] =
+    useState<BonusDirection | null>(null);
+  const [customAmtStr, setCustomAmtStr] = useState('');
+  const [note, setNote] = useState('');
+  const [savedMsg, setSavedMsg] = useState<string | null>(null);
+
+  const [editingCfg, setEditingCfg] = useState(false);
+  const [draftUnitMode, setDraftUnitMode] = useState<BonusUnitMode>('flat');
+  const [draftAmounts, setDraftAmounts] = useState<Record<BonusPresetId, string>>(
+    () => ({
+      closed_kong: String(DEFAULT_BONUS_CONFIG.presets.closed_kong.amount),
+      chase_hit: String(DEFAULT_BONUS_CONFIG.presets.chase_hit.amount),
+      chase_miss: String(DEFAULT_BONUS_CONFIG.presets.chase_miss.amount),
+      flower_set: String(DEFAULT_BONUS_CONFIG.presets.flower_set.amount),
+      flower_1234: String(DEFAULT_BONUS_CONFIG.presets.flower_1234.amount),
+    })
+  );
+  const [draftDirections, setDraftDirections] = useState<
+    Record<BonusPresetId, BonusDirection>
+  >(() => ({
+    closed_kong: DEFAULT_BONUS_CONFIG.presets.closed_kong.direction,
+    chase_hit: DEFAULT_BONUS_CONFIG.presets.chase_hit.direction,
+    chase_miss: DEFAULT_BONUS_CONFIG.presets.chase_miss.direction,
+    flower_set: DEFAULT_BONUS_CONFIG.presets.flower_set.direction,
+    flower_1234: DEFAULT_BONUS_CONFIG.presets.flower_1234.direction,
+  }));
+
+  const savedTimer = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (savedTimer.current) window.clearTimeout(savedTimer.current);
+    };
+  }, []);
+
+  function flashSaved(msg: string) {
+    setSavedMsg(msg);
+    if (savedTimer.current) window.clearTimeout(savedTimer.current);
+    savedTimer.current = window.setTimeout(() => setSavedMsg(null), 2000);
+  }
+
+  function handleSelectPreset(id: BonusPresetId) {
+    if (selectedId === id) {
+      setSelectedId(null);
+      return;
+    }
+    setEditingCfg(false);
+    setSelectedId(id);
+    setDirectionOverride(null);
+    setCustomAmtStr('');
+    setNote('');
+    if (actorIdx === counterpartyIdx) {
+      setCounterpartyIdx((actorIdx + 1) % 4);
+    }
+  }
+
+  function handleToggleEditCfg() {
+    if (!editingCfg) {
+      setSelectedId(null);
+      setDraftUnitMode(bonusConfig.unitMode);
+      setDraftAmounts({
+        closed_kong: String(bonusConfig.presets.closed_kong.amount),
+        chase_hit: String(bonusConfig.presets.chase_hit.amount),
+        chase_miss: String(bonusConfig.presets.chase_miss.amount),
+        flower_set: String(bonusConfig.presets.flower_set.amount),
+        flower_1234: String(bonusConfig.presets.flower_1234.amount),
+      });
+      setDraftDirections({
+        closed_kong: bonusConfig.presets.closed_kong.direction,
+        chase_hit: bonusConfig.presets.chase_hit.direction,
+        chase_miss: bonusConfig.presets.chase_miss.direction,
+        flower_set: bonusConfig.presets.flower_set.direction,
+        flower_1234: bonusConfig.presets.flower_1234.direction,
+      });
+      setEditingCfg(true);
+    } else {
+      setEditingCfg(false);
+    }
+  }
+
+  function handleSaveConfig() {
+    const next: BonusConfig = {
+      unitMode: draftUnitMode,
+      presets: {
+        closed_kong: {
+          amount: Math.max(0, parseNum(draftAmounts.closed_kong)),
+          direction: draftDirections.closed_kong,
+        },
+        chase_hit: {
+          amount: Math.max(0, parseNum(draftAmounts.chase_hit)),
+          direction: draftDirections.chase_hit,
+        },
+        chase_miss: {
+          amount: Math.max(0, parseNum(draftAmounts.chase_miss)),
+          direction: draftDirections.chase_miss,
+        },
+        flower_set: {
+          amount: Math.max(0, parseNum(draftAmounts.flower_set)),
+          direction: draftDirections.flower_set,
+        },
+        flower_1234: {
+          amount: Math.max(0, parseNum(draftAmounts.flower_1234)),
+          direction: draftDirections.flower_1234,
+        },
+      },
+    };
+    onUpdateBonusConfig(next);
+    setEditingCfg(false);
+  }
+
+  function handleResetConfigDefaults() {
+    setDraftUnitMode(DEFAULT_BONUS_CONFIG.unitMode);
+    setDraftAmounts({
+      closed_kong: String(DEFAULT_BONUS_CONFIG.presets.closed_kong.amount),
+      chase_hit: String(DEFAULT_BONUS_CONFIG.presets.chase_hit.amount),
+      chase_miss: String(DEFAULT_BONUS_CONFIG.presets.chase_miss.amount),
+      flower_set: String(DEFAULT_BONUS_CONFIG.presets.flower_set.amount),
+      flower_1234: String(DEFAULT_BONUS_CONFIG.presets.flower_1234.amount),
+    });
+    setDraftDirections({
+      closed_kong: DEFAULT_BONUS_CONFIG.presets.closed_kong.direction,
+      chase_hit: DEFAULT_BONUS_CONFIG.presets.chase_hit.direction,
+      chase_miss: DEFAULT_BONUS_CONFIG.presets.chase_miss.direction,
+      flower_set: DEFAULT_BONUS_CONFIG.presets.flower_set.direction,
+      flower_1234: DEFAULT_BONUS_CONFIG.presets.flower_1234.direction,
+    });
+  }
+
+  function handlePickActor(idx: number) {
+    setActorIdx(idx);
+    if (counterpartyIdx === idx) {
+      setCounterpartyIdx((idx + 1) % 4);
+    }
+  }
+
+  const activePreset = selectedId ? bonusConfig.presets[selectedId] : null;
+  const activeDirection: BonusDirection =
+    directionOverride ?? activePreset?.direction ?? 'collect_3';
+  const defaultUnitAmount = activePreset
+    ? getBonusUnitAmount(
+        activePreset.amount,
+        bonusConfig.unitMode,
+        settings.perFaan
+      )
+    : 0;
+  const unitAmount =
+    customAmtStr.trim() !== '' && Number.isFinite(Number(customAmtStr))
+      ? Math.max(0, round2(Number(customAmtStr)))
+      : defaultUnitAmount;
+
+  const previewDeltas = useMemo((): [number, number, number, number] => {
+    if (!selectedId) return [0, 0, 0, 0];
+    return computeBonusDeltas(
+      activeDirection,
+      unitAmount,
+      actorIdx,
+      counterpartyIdx
+    );
+  }, [selectedId, activeDirection, unitAmount, actorIdx, counterpartyIdx]);
+
+  function handleCommitBonus() {
+    if (!selectedId) return;
+    const meta = BONUS_META[selectedId];
+    const roundWind = getRoundWind(state.roundWindIdx);
+    const roundLabel = isZh
+      ? `${WIND_LABELS[roundWind].zh}圈 · ${state.players[state.dealerIdx]}莊${
+          state.laZhuang > 0 ? ` 連${state.laZhuang}` : ''
+        }`
+      : `${WIND_LABELS[roundWind].en} · ${state.players[state.dealerIdx]} (D${
+          state.laZhuang > 0 ? `+${state.laZhuang}` : ''
+        })`;
+
+    const title = isZh ? meta.zh : meta.en;
+    const autoDetail =
+      activeDirection === 'collect_3'
+        ? isZh
+          ? `${title} · ${state.players[actorIdx]} 收（位位畀 $${unitAmount}）`
+          : `${title} · ${state.players[actorIdx]} collects $${unitAmount} each`
+        : activeDirection === 'pay_3'
+        ? isZh
+          ? `${title} · ${state.players[actorIdx]} 賠 3 家（各 $${unitAmount}）`
+          : `${title} · ${state.players[actorIdx]} pays $${unitAmount} each`
+        : isZh
+        ? `${title} · ${state.players[counterpartyIdx]} → ${state.players[actorIdx]} $${unitAmount}`
+        : `${title} · ${state.players[counterpartyIdx]} → ${state.players[actorIdx]} $${unitAmount}`;
+
+    const fullNote = note.trim() ? `${autoDetail}（${note.trim()}）` : autoDetail;
+
+    const record: RoundRecord = {
+      id: `b-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      timestamp: Date.now(),
+      roundLabel,
+      roundWindIdx: state.roundWindIdx,
+      dealerIdx: state.dealerIdx,
+      laZhuang: state.laZhuang,
+      kind: 'bonus',
+      loserIdx:
+        activeDirection === 'pay_3'
+          ? actorIdx
+          : activeDirection === 'one_to_one'
+          ? counterpartyIdx
+          : null,
+      winners: [],
+      deltas: previewDeltas,
+      note: fullNote,
+      dealerAction: 'keep_same',
+      prevRoundWindIdx: state.roundWindIdx,
+      prevDealerIdx: state.dealerIdx,
+      prevLaZhuang: state.laZhuang,
+    };
+
+    onSaveBonus(record);
+    flashSaved(
+      isZh ? `已記錄：${autoDetail}` : `Saved: ${autoDetail}`
+    );
+    setSelectedId(null);
+    setCustomAmtStr('');
+    setNote('');
+    setDirectionOverride(null);
+  }
+
+  return (
+    <section className="space-y-2.5 rounded-2xl border border-sky-400/35 bg-emerald-900/60 p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-xs font-bold text-sky-200">
+            {isZh
+              ? '即時收付（唔轉莊／唔改拉莊）'
+              : 'Instant Payouts (no dealer rotation)'}
+          </h2>
+          <p className="text-[10px] text-emerald-300/70">
+            {isZh
+              ? '點選暗槓、追打、追唔到或花牌即可即時計入'
+              : 'Tap closed kong, chase, or flower bonuses to log mid-hand'}
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleToggleEditCfg}
+          className={`rounded-lg border px-2 py-1 text-[11px] font-semibold transition active:scale-95 ${
+            editingCfg
+              ? 'border-sky-300 bg-sky-400 text-emerald-950'
+              : 'border-sky-400/40 bg-emerald-950/70 text-sky-200 hover:bg-emerald-900'
+          }`}
+        >
+          {editingCfg
+            ? isZh
+              ? '收起設定 ×'
+              : 'Close ×'
+            : isZh
+            ? '設定金額 ✎'
+            : 'Edit Amounts ✎'}
+        </button>
+      </div>
+
+      {/* 5 Quick Preset Buttons */}
+      <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-5">
+        {BONUS_PRESET_ORDER.map((id) => {
+          const meta = BONUS_META[id];
+          const preset = bonusConfig.presets[id];
+          const resolvedAmt = getBonusUnitAmount(
+            preset.amount,
+            bonusConfig.unitMode,
+            settings.perFaan
+          );
+          const active = selectedId === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => handleSelectPreset(id)}
+              className={`flex flex-col items-center justify-center rounded-xl border px-1.5 py-2 text-center transition active:scale-95 ${
+                active
+                  ? 'border-sky-300 bg-sky-400 text-emerald-950 shadow-sm'
+                  : 'border-emerald-700 bg-emerald-950/70 text-emerald-100 hover:border-sky-400/50 hover:bg-emerald-800/80'
+              }`}
+            >
+              <span className="text-[11px] font-bold">
+                {isZh ? meta.zh : meta.en}
+              </span>
+              <span
+                className={`mt-0.5 text-[10px] font-semibold tabular-nums ${
+                  active ? 'text-emerald-950/80' : 'text-sky-300'
+                }`}
+              >
+                {bonusConfig.unitMode === 'per_faan'
+                  ? `${preset.amount}${isZh ? '番' : 'F'} ($${resolvedAmt})`
+                  : `$${resolvedAmt}`}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {savedMsg && (
+        <div className="rounded-lg border border-emerald-400/40 bg-emerald-950/90 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-200">
+          ✓ {savedMsg}
+        </div>
+      )}
+
+      {/* Inline Settings Editor for All 5 Instant Bonuses */}
+      {editingCfg && (
+        <div className="space-y-2.5 rounded-xl border border-sky-400/40 bg-emerald-950/90 p-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <span className="font-semibold text-sky-200">
+              {isZh ? '計算方式：' : 'Amount unit:'}
+            </span>
+            <div className="grid grid-cols-2 gap-1 rounded-lg bg-emerald-900 p-0.5">
+              <button
+                type="button"
+                onClick={() => setDraftUnitMode('flat')}
+                className={`rounded-md px-2 py-1 font-bold ${
+                  draftUnitMode === 'flat'
+                    ? 'bg-sky-400 text-emerald-950'
+                    : 'text-emerald-200'
+                }`}
+              >
+                {isZh ? '固定金額 ($)' : 'Fixed ($)'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setDraftUnitMode('per_faan')}
+                className={`rounded-md px-2 py-1 font-bold ${
+                  draftUnitMode === 'per_faan'
+                    ? 'bg-sky-400 text-emerald-950'
+                    : 'text-emerald-200'
+                }`}
+              >
+                {isZh ? '乘以每番 (×每番)' : '× Per Faan'}
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            {BONUS_PRESET_ORDER.map((id) => {
+              const meta = BONUS_META[id];
+              return (
+                <div
+                  key={id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-emerald-900/50 px-2.5 py-2"
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-bold text-white">
+                      {isZh ? meta.zh : meta.en}
+                    </p>
+                    <p className="text-[10px] text-emerald-300/70">
+                      {isZh ? meta.descZh : meta.descEn}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <div className="flex rounded-md bg-emerald-950 p-0.5 text-[10px]">
+                      {(['collect_3', 'pay_3', 'one_to_one'] as const).map(
+                        (dir) => (
+                          <button
+                            key={dir}
+                            type="button"
+                            onClick={() =>
+                              setDraftDirections((prev) => ({
+                                ...prev,
+                                [id]: dir,
+                              }))
+                            }
+                            className={`rounded px-1.5 py-1 font-bold ${
+                              draftDirections[id] === dir
+                                ? 'bg-sky-400 text-emerald-950'
+                                : 'text-emerald-300/75'
+                            }`}
+                          >
+                            {isZh
+                              ? DIRECTION_LABELS[dir].zh
+                              : DIRECTION_LABELS[dir].en}
+                          </button>
+                        )
+                      )}
+                    </div>
+
+                    <input
+                      type="number"
+                      inputMode="decimal"
+                      min="0"
+                      step="any"
+                      value={draftAmounts[id]}
+                      onChange={(e) =>
+                        setDraftAmounts((prev) => ({
+                          ...prev,
+                          [id]: e.target.value,
+                        }))
+                      }
+                      className="w-16 rounded-lg border border-emerald-700 bg-emerald-950 px-2 py-1 text-right text-xs font-bold text-sky-200 tabular-nums outline-none focus:border-sky-400"
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <p className="text-[10px] text-emerald-300/70">
+            {draftUnitMode === 'per_faan'
+              ? isZh
+                ? `目前每番 $${settings.perFaan}，例如輸入 5 即每位 $${round2(
+                    5 * settings.perFaan
+                  )}。`
+                : `Current rate is $${settings.perFaan}/faan, so 5 = $${round2(
+                    5 * settings.perFaan
+                  )} each.`
+              : isZh
+              ? '輸入金額為每位付款人支付金額（預設：一台花 $5、花齊 1234 $2；暗槓／追打／追唔到可按牌局規矩改）。'
+              : 'Per-payer fixed amount (defaults: Flw Set $5, Flw 1-4 $2; adjust Kong/Chase to match your table).'}
+          </p>
+
+          <div className="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={handleResetConfigDefaults}
+              className="rounded-lg px-2 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-900"
+            >
+              {isZh ? '恢復預設' : 'Reset Defaults'}
+            </button>
+            <div className="flex gap-1.5">
+              <button
+                type="button"
+                onClick={() => setEditingCfg(false)}
+                className="rounded-lg border border-emerald-700 bg-emerald-900/70 px-2.5 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-800"
+              >
+                {isZh ? '取消' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveConfig}
+                className="rounded-lg bg-sky-400 px-3 py-1 text-[11px] font-bold text-emerald-950 hover:bg-sky-300 active:scale-95"
+              >
+                {isZh ? '儲存' : 'Save'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Selected Preset Recording Drawer */}
+      {selectedId && (
+        <div className="space-y-2.5 rounded-xl border border-sky-400/45 bg-emerald-950/90 p-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-bold text-sky-200">
+                {isZh ? BONUS_META[selectedId].zh : BONUS_META[selectedId].en}
+                <span className="ml-1.5 text-[10px] font-normal text-emerald-300/75">
+                  {isZh
+                    ? BONUS_META[selectedId].descZh
+                    : BONUS_META[selectedId].descEn}
+                </span>
+              </p>
+            </div>
+            <div className="flex rounded-md bg-emerald-900 p-0.5 text-[10px]">
+              {(['collect_3', 'pay_3', 'one_to_one'] as const).map((dir) => (
+                <button
+                  key={dir}
+                  type="button"
+                  onClick={() => setDirectionOverride(dir)}
+                  className={`rounded px-2 py-1 font-bold ${
+                    activeDirection === dir
+                      ? 'bg-sky-400 text-emerald-950'
+                      : 'text-emerald-200/80'
+                  }`}
+                >
+                  {isZh
+                    ? DIRECTION_LABELS[dir].zh
+                    : DIRECTION_LABELS[dir].en}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <p className="mb-1 text-[11px] font-semibold text-emerald-200">
+              {activeDirection === 'pay_3'
+                ? isZh
+                  ? '付款者（賠 3 家）'
+                  : 'Payer (pays all 3)'
+                : isZh
+                ? '收錢者'
+                : 'Collector'}
+            </p>
+            <div className="grid grid-cols-4 gap-1.5">
+              {state.players.map((p, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => handlePickActor(idx)}
+                  className={`truncate rounded-lg px-2 py-1.5 text-xs font-bold transition ${
+                    actorIdx === idx
+                      ? 'bg-sky-400 text-emerald-950'
+                      : 'border border-emerald-700 bg-emerald-900/70 text-emerald-100'
+                  }`}
+                >
+                  {p}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {activeDirection === 'one_to_one' && (
+            <div>
+              <p className="mb-1 text-[11px] font-semibold text-emerald-200">
+                {isZh ? '付款者（1 對 1）' : 'Payer (1-to-1)'}
+              </p>
+              <div className="grid grid-cols-4 gap-1.5">
+                {state.players.map((p, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    disabled={idx === actorIdx}
+                    onClick={() => setCounterpartyIdx(idx)}
+                    className={`truncate rounded-lg px-2 py-1.5 text-xs font-bold transition disabled:opacity-30 ${
+                      counterpartyIdx === idx
+                        ? 'bg-rose-500 text-white'
+                        : 'border border-emerald-700 bg-emerald-900/70 text-emerald-100'
+                    }`}
+                  >
+                    {p}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-2 gap-2">
+            <label className="block">
+              <span className="mb-1 block text-[10px] font-semibold text-emerald-200">
+                {isZh
+                  ? '每位金額（留空用預設）'
+                  : 'Amount each (optional)'}
+              </span>
+              <input
+                type="number"
+                inputMode="decimal"
+                min="0"
+                step="any"
+                placeholder={String(defaultUnitAmount)}
+                value={customAmtStr}
+                onChange={(e) => setCustomAmtStr(e.target.value)}
+                className="w-full rounded-lg border border-emerald-700 bg-emerald-900 px-2.5 py-1.5 text-sm font-bold text-sky-200 tabular-nums placeholder:text-emerald-400/45 outline-none focus:border-sky-400"
+              />
+            </label>
+            <label className="block">
+              <span className="mb-1 block text-[10px] font-semibold text-emerald-200">
+                {isZh ? '備註（選填）' : 'Note (optional)'}
+              </span>
+              <input
+                type="text"
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder={isZh ? '例：春夏秋冬、東風' : 'e.g. Spring–Winter'}
+                className="w-full rounded-lg border border-emerald-700 bg-emerald-900 px-2.5 py-1.5 text-xs text-white placeholder:text-emerald-400/40 outline-none focus:border-sky-400"
+              />
+            </label>
+          </div>
+
+          <div className="grid grid-cols-4 gap-1 rounded-lg bg-emerald-900/60 p-1.5">
+            {state.players.map((p, idx) => {
+              const d = previewDeltas[idx];
+              return (
+                <div key={idx} className="text-center">
+                  <p className="truncate text-[9px] text-emerald-200/70">{p}</p>
+                  <p
+                    className={`text-xs font-extrabold tabular-nums ${
+                      d > 0.005
+                        ? 'text-amber-300'
+                        : d < -0.005
+                        ? 'text-rose-300'
+                        : 'text-emerald-300/45'
+                    }`}
+                  >
+                    {fmtSigned(d)}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="flex gap-1.5">
+            <button
+              type="button"
+              onClick={() => setSelectedId(null)}
+              className="rounded-xl border border-emerald-700 bg-emerald-900/70 px-3 py-2 text-xs font-bold text-emerald-200 hover:bg-emerald-800"
+            >
+              {isZh ? '取消' : 'Cancel'}
+            </button>
+            <button
+              type="button"
+              onClick={handleCommitBonus}
+              className="flex-1 rounded-xl bg-sky-400 py-2 text-xs font-extrabold text-emerald-950 transition hover:bg-sky-300 active:scale-[0.99]"
+            >
+              {isZh
+                ? `記錄「${BONUS_META[selectedId].zh}」`
+                : `Log ${BONUS_META[selectedId].en}`}
+            </button>
+          </div>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -765,7 +1477,7 @@ function ScoreEntryForm({
       for (const w of multiWinners) {
         if (w === loserIdx) continue;
         const wf = Math.max(0, parseNum(multiFaan[w]));
-        const pay = calcAutoAmount(wf);
+        const pay = round2(settings.baseMoney + wf * settings.perFaan);
         d[w] = round2(d[w] + pay);
         d[loserIdx] = round2(d[loserIdx] - pay);
       }

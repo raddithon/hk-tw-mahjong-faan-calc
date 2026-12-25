@@ -7,9 +7,31 @@ export type RoundKind =
   | 'multi_win'
   | 'bao'
   | 'draw'
+  | 'bonus'
   | 'adjust';
 
 export type DealerAction = 'pass' | 'keep_streak' | 'keep_same';
+
+export type BonusPresetId =
+  | 'closed_kong'
+  | 'chase_hit'
+  | 'chase_miss'
+  | 'flower_set'
+  | 'flower_1234';
+
+export type BonusDirection = 'collect_3' | 'pay_3' | 'one_to_one';
+
+export type BonusUnitMode = 'flat' | 'per_faan';
+
+export interface BonusPresetConfig {
+  amount: number;
+  direction: BonusDirection;
+}
+
+export interface BonusConfig {
+  unitMode: BonusUnitMode;
+  presets: Record<BonusPresetId, BonusPresetConfig>;
+}
 
 export interface RoundWinnerEntry {
   playerIdx: number;
@@ -43,6 +65,7 @@ export interface ScoreboardState {
   dealerIdx: number;
   laZhuang: number;
   records: RoundRecord[];
+  bonusConfig?: BonusConfig;
 }
 
 export interface PendingScoreDraft {
@@ -65,6 +88,114 @@ export interface SettlementTransfer {
 
 export const SCORE_STORAGE_KEY = 'tw_mj_score_v1';
 
+export const BONUS_PRESET_ORDER: BonusPresetId[] = [
+  'closed_kong',
+  'chase_hit',
+  'chase_miss',
+  'flower_set',
+  'flower_1234',
+];
+
+export const DEFAULT_BONUS_CONFIG: BonusConfig = {
+  unitMode: 'flat',
+  presets: {
+    closed_kong: { amount: 2, direction: 'collect_3' },
+    chase_hit: { amount: 1, direction: 'collect_3' },
+    chase_miss: { amount: 1, direction: 'collect_3' },
+    flower_set: { amount: 5, direction: 'collect_3' },
+    flower_1234: { amount: 2, direction: 'collect_3' },
+  },
+};
+
+export function cloneBonusConfig(cfg: BonusConfig): BonusConfig {
+  return {
+    unitMode: cfg.unitMode,
+    presets: {
+      closed_kong: { ...cfg.presets.closed_kong },
+      chase_hit: { ...cfg.presets.chase_hit },
+      chase_miss: { ...cfg.presets.chase_miss },
+      flower_set: { ...cfg.presets.flower_set },
+      flower_1234: { ...cfg.presets.flower_1234 },
+    },
+  };
+}
+
+function normalizeDirection(
+  v: unknown,
+  fallback: BonusDirection
+): BonusDirection {
+  if (v === 'collect_3' || v === 'pay_3' || v === 'one_to_one') return v;
+  return fallback;
+}
+
+function normalizeBonusConfig(input: unknown): BonusConfig {
+  const base = cloneBonusConfig(DEFAULT_BONUS_CONFIG);
+  if (!input || typeof input !== 'object') return base;
+  const raw = input as {
+    unitMode?: unknown;
+    presets?: Partial<Record<BonusPresetId, Partial<BonusPresetConfig>>>;
+  };
+  const unitMode: BonusUnitMode =
+    raw.unitMode === 'per_faan' ? 'per_faan' : 'flat';
+  const presets = { ...base.presets };
+  if (raw.presets && typeof raw.presets === 'object') {
+    for (const id of BONUS_PRESET_ORDER) {
+      const entry = raw.presets[id];
+      if (!entry || typeof entry !== 'object') continue;
+      const amt = Number(entry.amount);
+      presets[id] = {
+        amount:
+          Number.isFinite(amt) && amt >= 0
+            ? round2(amt)
+            : base.presets[id].amount,
+        direction: normalizeDirection(
+          entry.direction,
+          base.presets[id].direction
+        ),
+      };
+    }
+  }
+  return { unitMode, presets };
+}
+
+export function getBonusUnitAmount(
+  amount: number,
+  unitMode: BonusUnitMode,
+  perFaan: number
+): number {
+  const safe = Math.max(0, Number.isFinite(amount) ? amount : 0);
+  return unitMode === 'per_faan' ? round2(safe * perFaan) : round2(safe);
+}
+
+export function computeBonusDeltas(
+  direction: BonusDirection,
+  unitAmount: number,
+  actorIdx: number,
+  counterpartyIdx: number
+): [number, number, number, number] {
+  const u = round2(Math.max(0, unitAmount));
+  const neg = u === 0 ? 0 : -u;
+  const d: [number, number, number, number] = [0, 0, 0, 0];
+
+  if (direction === 'collect_3') {
+    const gain = round2(u * 3);
+    for (let i = 0; i < 4; i++) {
+      d[i] = i === actorIdx ? gain : neg;
+    }
+  } else if (direction === 'pay_3') {
+    const loss = u === 0 ? 0 : -round2(u * 3);
+    for (let i = 0; i < 4; i++) {
+      d[i] = i === actorIdx ? loss : u;
+    }
+  } else {
+    if (actorIdx !== counterpartyIdx) {
+      d[actorIdx] = u;
+      d[counterpartyIdx] = neg;
+    }
+  }
+  return d;
+}
+
 export function getDefaultScoreState(): ScoreboardState {
   return {
     players: ['玩家 1', '玩家 2', '玩家 3', '玩家 4'],
@@ -73,6 +204,7 @@ export function getDefaultScoreState(): ScoreboardState {
     dealerIdx: 0,
     laZhuang: 0,
     records: [],
+    bonusConfig: cloneBonusConfig(DEFAULT_BONUS_CONFIG),
   };
 }
 
@@ -223,6 +355,7 @@ export function parseScoreState(raw: string | null): ScoreboardState {
       dealerIdx: clampIdx(parsed.dealerIdx, 0),
       laZhuang: Math.max(0, Math.floor(Number(parsed.laZhuang) || 0)),
       records: Array.isArray(parsed.records) ? parsed.records : [],
+      bonusConfig: normalizeBonusConfig(parsed.bonusConfig),
     };
   } catch {
     return getDefaultScoreState();
