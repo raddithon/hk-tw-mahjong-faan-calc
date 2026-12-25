@@ -33,6 +33,14 @@ export interface BonusConfig {
   presets: Record<BonusPresetId, BonusPresetConfig>;
 }
 
+export interface LaZhuangConfig {
+  enabled: boolean;
+  dealerFaan: number;
+  faanPerStreak: number;
+  applyWhenDealerLoses: boolean;
+  drawIncrementsStreak: boolean;
+}
+
 export interface RoundWinnerEntry {
   playerIdx: number;
   faan: number;
@@ -66,6 +74,7 @@ export interface ScoreboardState {
   laZhuang: number;
   records: RoundRecord[];
   bonusConfig?: BonusConfig;
+  laZhuangConfig?: LaZhuangConfig;
 }
 
 export interface PendingScoreDraft {
@@ -76,6 +85,7 @@ export interface PendingScoreDraft {
   tripleWin: boolean;
   seatWind: Wind;
   summary: string;
+  includesDealerBonus?: boolean;
 }
 
 export interface SettlementTransfer {
@@ -107,6 +117,14 @@ export const DEFAULT_BONUS_CONFIG: BonusConfig = {
   },
 };
 
+export const DEFAULT_LA_ZHUANG_CONFIG: LaZhuangConfig = {
+  enabled: true,
+  dealerFaan: 1,
+  faanPerStreak: 2,
+  applyWhenDealerLoses: true,
+  drawIncrementsStreak: true,
+};
+
 export function cloneBonusConfig(cfg: BonusConfig): BonusConfig {
   return {
     unitMode: cfg.unitMode,
@@ -118,6 +136,30 @@ export function cloneBonusConfig(cfg: BonusConfig): BonusConfig {
       flower_1234: { ...cfg.presets.flower_1234 },
     },
   };
+}
+
+export function cloneLaZhuangConfig(cfg: LaZhuangConfig): LaZhuangConfig {
+  return {
+    enabled: cfg.enabled,
+    dealerFaan: cfg.dealerFaan,
+    faanPerStreak: cfg.faanPerStreak,
+    applyWhenDealerLoses: cfg.applyWhenDealerLoses,
+    drawIncrementsStreak: cfg.drawIncrementsStreak,
+  };
+}
+
+export function getDealerBonusFaan(
+  laZhuang: number,
+  cfg: LaZhuangConfig
+): number {
+  if (!cfg.enabled) return 0;
+  const safeStreak = Math.max(0, Math.floor(Number(laZhuang) || 0));
+  const dFaan = Math.max(0, Number.isFinite(cfg.dealerFaan) ? cfg.dealerFaan : 0);
+  const sFaan = Math.max(
+    0,
+    Number.isFinite(cfg.faanPerStreak) ? cfg.faanPerStreak : 0
+  );
+  return round2(dFaan + safeStreak * sFaan);
 }
 
 function normalizeDirection(
@@ -156,6 +198,33 @@ function normalizeBonusConfig(input: unknown): BonusConfig {
     }
   }
   return { unitMode, presets };
+}
+
+function normalizeLaZhuangConfig(input: unknown): LaZhuangConfig {
+  const base = cloneLaZhuangConfig(DEFAULT_LA_ZHUANG_CONFIG);
+  if (!input || typeof input !== 'object') return base;
+  const raw = input as Partial<Record<keyof LaZhuangConfig, unknown>>;
+  const dealerFaan = Number(raw.dealerFaan);
+  const faanPerStreak = Number(raw.faanPerStreak);
+  return {
+    enabled: typeof raw.enabled === 'boolean' ? raw.enabled : base.enabled,
+    dealerFaan:
+      Number.isFinite(dealerFaan) && dealerFaan >= 0
+        ? round2(dealerFaan)
+        : base.dealerFaan,
+    faanPerStreak:
+      Number.isFinite(faanPerStreak) && faanPerStreak >= 0
+        ? round2(faanPerStreak)
+        : base.faanPerStreak,
+    applyWhenDealerLoses:
+      typeof raw.applyWhenDealerLoses === 'boolean'
+        ? raw.applyWhenDealerLoses
+        : base.applyWhenDealerLoses,
+    drawIncrementsStreak:
+      typeof raw.drawIncrementsStreak === 'boolean'
+        ? raw.drawIncrementsStreak
+        : base.drawIncrementsStreak,
+  };
 }
 
 export function getBonusUnitAmount(
@@ -205,6 +274,7 @@ export function getDefaultScoreState(): ScoreboardState {
     laZhuang: 0,
     records: [],
     bonusConfig: cloneBonusConfig(DEFAULT_BONUS_CONFIG),
+    laZhuangConfig: cloneLaZhuangConfig(DEFAULT_LA_ZHUANG_CONFIG),
   };
 }
 
@@ -356,6 +426,7 @@ export function parseScoreState(raw: string | null): ScoreboardState {
       laZhuang: Math.max(0, Math.floor(Number(parsed.laZhuang) || 0)),
       records: Array.isArray(parsed.records) ? parsed.records : [],
       bonusConfig: normalizeBonusConfig(parsed.bonusConfig),
+      laZhuangConfig: normalizeLaZhuangConfig(parsed.laZhuangConfig),
     };
   } catch {
     return getDefaultScoreState();

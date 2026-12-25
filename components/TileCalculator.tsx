@@ -463,6 +463,7 @@ export function TileCalculator({
       tripleWin: hand.context.tripleWin,
       seatWind: hand.context.seatWind,
       summary,
+      includesDealerBonus: hand.context.dealer || hand.context.laZhuang > 0,
     });
   }
 

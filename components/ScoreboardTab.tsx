@@ -5,11 +5,14 @@ import {
   advanceRoundState,
   BONUS_PRESET_ORDER,
   cloneBonusConfig,
+  cloneLaZhuangConfig,
   computeBonusDeltas,
   computeSettlement,
   computeTotals,
   DEFAULT_BONUS_CONFIG,
+  DEFAULT_LA_ZHUANG_CONFIG,
   getBonusUnitAmount,
+  getDealerBonusFaan,
   getRoundWind,
   getSeatWind,
   type BonusConfig,
@@ -17,6 +20,7 @@ import {
   type BonusPresetId,
   type BonusUnitMode,
   type DealerAction,
+  type LaZhuangConfig,
   type PendingScoreDraft,
   type RoundKind,
   type RoundRecord,
@@ -113,12 +117,22 @@ export function ScoreboardTab({
   onOpenSetup,
 }: ScoreboardTabProps) {
   const isZh = lang === 'zh-HK';
+  const laZhuangConfig = state.laZhuangConfig ?? DEFAULT_LA_ZHUANG_CONFIG;
+
   const [editingPlayer, setEditingPlayer] = useState<number | null>(null);
   const [nameInput, setNameInput] = useState('');
   const [editingStakes, setEditingStakes] = useState(false);
   const [baseInput, setBaseInput] = useState('');
   const [perFaanInput, setPerFaanInput] = useState('');
   const [showPayoutInput, setShowPayoutInput] = useState(false);
+
+  const [editingLaZhuang, setEditingLaZhuang] = useState(false);
+  const [lzEnabledDraft, setLzEnabledDraft] = useState(true);
+  const [lzDealerFaanDraft, setLzDealerFaanDraft] = useState('1');
+  const [lzPerStreakDraft, setLzPerStreakDraft] = useState('2');
+  const [lzDealerLosesDraft, setLzDealerLosesDraft] = useState(true);
+  const [lzDrawStreakDraft, setLzDrawStreakDraft] = useState(true);
+
   const [copied, setCopied] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
 
@@ -159,6 +173,7 @@ export function ScoreboardTab({
   }, [state.records]);
 
   const roundWind = getRoundWind(state.roundWindIdx);
+  const currentBonusFaan = getDealerBonusFaan(state.laZhuang, laZhuangConfig);
 
   function startEditName(idx: number) {
     setEditingPlayer(idx);
@@ -177,6 +192,7 @@ export function ScoreboardTab({
 
   function toggleEditStakes() {
     if (!editingStakes) {
+      setEditingLaZhuang(false);
       setBaseInput(String(settings.baseMoney));
       setPerFaanInput(String(settings.perFaan));
       setShowPayoutInput(settings.showPayout);
@@ -196,6 +212,43 @@ export function ScoreboardTab({
       showPayout: showPayoutInput,
     });
     setEditingStakes(false);
+  }
+
+  function toggleEditLaZhuang() {
+    if (!editingLaZhuang) {
+      setEditingStakes(false);
+      setLzEnabledDraft(laZhuangConfig.enabled);
+      setLzDealerFaanDraft(String(laZhuangConfig.dealerFaan));
+      setLzPerStreakDraft(String(laZhuangConfig.faanPerStreak));
+      setLzDealerLosesDraft(laZhuangConfig.applyWhenDealerLoses);
+      setLzDrawStreakDraft(laZhuangConfig.drawIncrementsStreak);
+      setEditingLaZhuang(true);
+    } else {
+      setEditingLaZhuang(false);
+    }
+  }
+
+  function commitEditLaZhuang() {
+    const next: LaZhuangConfig = {
+      enabled: lzEnabledDraft,
+      dealerFaan: Math.max(0, parseNum(lzDealerFaanDraft)),
+      faanPerStreak: Math.max(0, parseNum(lzPerStreakDraft)),
+      applyWhenDealerLoses: lzDealerLosesDraft,
+      drawIncrementsStreak: lzDrawStreakDraft,
+    };
+    onUpdateState({
+      ...state,
+      laZhuangConfig: cloneLaZhuangConfig(next),
+    });
+    setEditingLaZhuang(false);
+  }
+
+  function resetLaZhuangDraft() {
+    setLzEnabledDraft(DEFAULT_LA_ZHUANG_CONFIG.enabled);
+    setLzDealerFaanDraft(String(DEFAULT_LA_ZHUANG_CONFIG.dealerFaan));
+    setLzPerStreakDraft(String(DEFAULT_LA_ZHUANG_CONFIG.faanPerStreak));
+    setLzDealerLosesDraft(DEFAULT_LA_ZHUANG_CONFIG.applyWhenDealerLoses);
+    setLzDrawStreakDraft(DEFAULT_LA_ZHUANG_CONFIG.drawIncrementsStreak);
   }
 
   function handleSaveRecord(record: RoundRecord, clearHand: boolean) {
@@ -281,6 +334,16 @@ export function ScoreboardTab({
       // Ignore clipboard failure
     }
   }
+
+  const draftPreviewBonusFaan = lzEnabledDraft
+    ? getDealerBonusFaan(state.laZhuang, {
+        enabled: true,
+        dealerFaan: Math.max(0, parseNum(lzDealerFaanDraft)),
+        faanPerStreak: Math.max(0, parseNum(lzPerStreakDraft)),
+        applyWhenDealerLoses: lzDealerLosesDraft,
+        drawIncrementsStreak: lzDrawStreakDraft,
+      })
+    : 0;
 
   return (
     <div className="space-y-3.5 pb-10">
@@ -534,13 +597,148 @@ export function ScoreboardTab({
           })}
         </div>
 
-        <p className="text-[10px] text-emerald-300/65">
-          {isZh
-            ? `目前：${WIND_LABELS[roundWind].zh}圈 · ${state.players[state.dealerIdx]}做莊${
-                state.laZhuang > 0 ? `（連 ${state.laZhuang}）` : ''
-              } · 點名字可改名`
-            : `Now: ${WIND_LABELS[roundWind].en} Round · Dealer: ${state.players[state.dealerIdx]} · Tap a name to rename`}
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-emerald-300/65">
+          <span>
+            {isZh
+              ? `目前：${WIND_LABELS[roundWind].zh}圈 · ${state.players[state.dealerIdx]}做莊${
+                  state.laZhuang > 0 ? `（連 ${state.laZhuang}）` : ''
+                } · 點名字可改名`
+              : `Now: ${WIND_LABELS[roundWind].en} Round · Dealer: ${state.players[state.dealerIdx]} · Tap a name to rename`}
+          </span>
+
+          <button
+            type="button"
+            onClick={toggleEditLaZhuang}
+            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[10px] font-semibold transition active:scale-95 ${
+              editingLaZhuang
+                ? 'border-amber-400 bg-amber-400 text-emerald-950'
+                : 'border-amber-400/35 bg-emerald-950/70 text-amber-200 hover:border-amber-400'
+            }`}
+          >
+            <span>
+              {laZhuangConfig.enabled
+                ? isZh
+                  ? `莊/拉莊 +${currentBonusFaan}番`
+                  : `D/Streak +${currentBonusFaan}F`
+                : isZh
+                ? '莊/拉莊 關閉'
+                : 'D/Streak Off'}
+            </span>
+            <span>{editingLaZhuang ? '×' : '✎'}</span>
+          </button>
+        </div>
+
+        {editingLaZhuang && (
+          <div className="space-y-2.5 rounded-xl border border-amber-400/40 bg-emerald-950/90 p-2.5 text-[11px]">
+            <label className="inline-flex cursor-pointer items-center gap-2 font-bold text-amber-200">
+              <input
+                type="checkbox"
+                checked={lzEnabledDraft}
+                onChange={(e) => setLzEnabledDraft(e.target.checked)}
+                className="accent-amber-400"
+              />
+              {isZh
+                ? '記錄此局時自動加計「莊家＋拉莊」番數'
+                : 'Auto-add Dealer & Streak faan when recording'}
+            </label>
+
+            <div className="grid grid-cols-2 gap-2">
+              <label className="block">
+                <span className="mb-1 block text-[10px] font-semibold text-emerald-200">
+                  {isZh ? '莊家基本（番）' : 'Dealer base (Faan)'}
+                </span>
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  step="any"
+                  value={lzDealerFaanDraft}
+                  onChange={(e) => setLzDealerFaanDraft(e.target.value)}
+                  className="w-full rounded-lg border border-emerald-700 bg-emerald-900 px-2.5 py-1.5 text-sm font-bold text-amber-300 tabular-nums outline-none focus:border-amber-400"
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1 block text-[10px] font-semibold text-emerald-200">
+                  {isZh ? '每連莊一次（番）' : 'Per streak (Faan)'}
+                </span>
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  step="any"
+                  value={lzPerStreakDraft}
+                  onChange={(e) => setLzPerStreakDraft(e.target.value)}
+                  className="w-full rounded-lg border border-emerald-700 bg-emerald-900 px-2.5 py-1.5 text-sm font-bold text-amber-300 tabular-nums outline-none focus:border-amber-400"
+                />
+              </label>
+            </div>
+
+            <div className="flex flex-col gap-1.5 text-emerald-200">
+              <label className="inline-flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={lzDealerLosesDraft}
+                  onChange={(e) => setLzDealerLosesDraft(e.target.checked)}
+                  className="accent-amber-400"
+                />
+                {isZh
+                  ? '閒家食莊家／自摸時，莊家亦需多付莊／拉莊'
+                  : 'Dealer also pays bonus when losing or on non-dealer self-draw'}
+              </label>
+              <label className="inline-flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={lzDrawStreakDraft}
+                  onChange={(e) => setLzDrawStreakDraft(e.target.checked)}
+                  className="accent-amber-400"
+                />
+                {isZh
+                  ? '流局時下局預設「連莊 (+1)」'
+                  : 'Increment streak (+1) by default on a Draw'}
+              </label>
+            </div>
+
+            <p className="text-[10px] text-emerald-300/75 tabular-nums">
+              {lzEnabledDraft
+                ? isZh
+                  ? `以目前連 ${state.laZhuang} 計：+${draftPreviewBonusFaan} 番（×$${settings.perFaan} = +$${round2(
+                      draftPreviewBonusFaan * settings.perFaan
+                    )}）。`
+                  : `At streak ${state.laZhuang}: +${draftPreviewBonusFaan} Faan (+$${round2(
+                      draftPreviewBonusFaan * settings.perFaan
+                    )}).`
+                : isZh
+                ? '已關閉自動加番；可繼續手動調整金額。'
+                : 'Auto bonus disabled.'}
+            </p>
+
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={resetLaZhuangDraft}
+                className="rounded-lg px-2 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-900"
+              >
+                {isZh ? '恢復預設 (1 + 2n)' : 'Reset (1 + 2n)'}
+              </button>
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setEditingLaZhuang(false)}
+                  className="rounded-lg border border-emerald-700 bg-emerald-900/70 px-2.5 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-800"
+                >
+                  {isZh ? '取消' : 'Cancel'}
+                </button>
+                <button
+                  type="button"
+                  onClick={commitEditLaZhuang}
+                  className="rounded-lg bg-amber-400 px-3 py-1 text-[11px] font-bold text-emerald-950 hover:bg-amber-300 active:scale-95"
+                >
+                  {isZh ? '儲存' : 'Save'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </section>
 
       {/* 2. Quick Instant Payouts (暗槓 / 追打 / 追唔到 / 一台花 / 花齊1234) */}
@@ -980,9 +1178,7 @@ function InstantBonusPanel({
     };
 
     onSaveBonus(record);
-    flashSaved(
-      isZh ? `已記錄：${autoDetail}` : `Saved: ${autoDetail}`
-    );
+    flashSaved(isZh ? `已記錄：${autoDetail}` : `Saved: ${autoDetail}`);
     setSelectedId(null);
     setCustomAmtStr('');
     setNote('');
@@ -1390,6 +1586,8 @@ function ScoreEntryForm({
   onSave: (record: RoundRecord, clearHand: boolean) => void;
   onDismissDraft: () => void;
 }) {
+  const laZhuangConfig = state.laZhuangConfig ?? DEFAULT_LA_ZHUANG_CONFIG;
+
   const matchedSeatIdx = draft
     ? Math.max(
         0,
@@ -1447,11 +1645,19 @@ function ScoreEntryForm({
   const [note, setNote] = useState<string>(draft ? draft.summary : '');
   const [manualDealerAction, setManualDealerAction] =
     useState<DealerAction | null>(null);
+  const [applyDealerBonusManual, setApplyDealerBonusManual] = useState<
+    boolean | null
+  >(() => (draft?.includesDealerBonus ? false : null));
   const [clearHand, setClearHand] = useState<boolean>(Boolean(draft));
 
   function calcAutoAmount(faan: number): number {
     return round2(settings.baseMoney + faan * settings.perFaan);
   }
+
+  const dealerBonusFaan = getDealerBonusFaan(state.laZhuang, laZhuangConfig);
+  const dealerBonusMoney = round2(dealerBonusFaan * settings.perFaan);
+  const applyDealerBonus = applyDealerBonusManual ?? laZhuangConfig.enabled;
+  const extraDealerMoney = applyDealerBonus ? dealerBonusMoney : 0;
 
   const singleFaan = Math.max(0, parseNum(faanStr));
   const unitAmount =
@@ -1461,23 +1667,49 @@ function ScoreEntryForm({
 
   const computedDeltas = useMemo((): [number, number, number, number] => {
     const d: [number, number, number, number] = [0, 0, 0, 0];
+    const dealerIdx = state.dealerIdx;
+    const dealerLoseOk = laZhuangConfig.applyWhenDealerLoses;
+
     if (kind === 'discard') {
-      d[winnerIdx] = unitAmount;
-      d[loserIdx] = -unitAmount;
+      const bonusApplies =
+        winnerIdx === dealerIdx || (loserIdx === dealerIdx && dealerLoseOk);
+      const pay = round2(unitAmount + (bonusApplies ? extraDealerMoney : 0));
+      d[winnerIdx] = pay;
+      d[loserIdx] = -pay;
     } else if (kind === 'self_draw') {
-      d[winnerIdx] = round2(unitAmount * 3);
-      for (let i = 0; i < 4; i++) {
-        if (i !== winnerIdx) d[i] = -unitAmount;
+      if (winnerIdx === dealerIdx) {
+        const payEach = round2(unitAmount + extraDealerMoney);
+        d[winnerIdx] = round2(payEach * 3);
+        for (let i = 0; i < 4; i++) {
+          if (i !== winnerIdx) d[i] = -payEach;
+        }
+      } else {
+        const dealerPay = round2(
+          unitAmount + (dealerLoseOk ? extraDealerMoney : 0)
+        );
+        d[winnerIdx] = round2(
+          unitAmount * 3 + (dealerLoseOk ? extraDealerMoney : 0)
+        );
+        for (let i = 0; i < 4; i++) {
+          if (i === winnerIdx) continue;
+          d[i] = i === dealerIdx ? -dealerPay : -unitAmount;
+        }
       }
     } else if (kind === 'bao') {
-      const triple = round2(unitAmount * 3);
-      d[winnerIdx] = triple;
-      d[loserIdx] = -triple;
+      const total =
+        winnerIdx === dealerIdx
+          ? round2((unitAmount + extraDealerMoney) * 3)
+          : round2(unitAmount * 3 + (dealerLoseOk ? extraDealerMoney : 0));
+      d[winnerIdx] = total;
+      d[loserIdx] = -total;
     } else if (kind === 'multi_win') {
       for (const w of multiWinners) {
         if (w === loserIdx) continue;
         const wf = Math.max(0, parseNum(multiFaan[w]));
-        const pay = round2(settings.baseMoney + wf * settings.perFaan);
+        const wBase = round2(settings.baseMoney + wf * settings.perFaan);
+        const bonusApplies =
+          w === dealerIdx || (loserIdx === dealerIdx && dealerLoseOk);
+        const pay = round2(wBase + (bonusApplies ? extraDealerMoney : 0));
         d[w] = round2(d[w] + pay);
         d[loserIdx] = round2(d[loserIdx] - pay);
       }
@@ -1500,6 +1732,9 @@ function ScoreEntryForm({
     adjustStrs,
     settings.baseMoney,
     settings.perFaan,
+    state.dealerIdx,
+    laZhuangConfig.applyWhenDealerLoses,
+    extraDealerMoney,
   ]);
 
   const effectiveDeltas: [number, number, number, number] =
@@ -1521,7 +1756,9 @@ function ScoreEntryForm({
 
   const defaultDealerAction: DealerAction =
     kind === 'draw'
-      ? 'keep_streak'
+      ? laZhuangConfig.drawIncrementsStreak
+        ? 'keep_streak'
+        : 'keep_same'
       : kind === 'adjust'
       ? 'keep_same'
       : kind === 'multi_win'
@@ -1533,6 +1770,68 @@ function ScoreEntryForm({
       : 'pass';
 
   const dealerAction = manualDealerAction ?? defaultDealerAction;
+
+  const dealerTag =
+    dealerBonusFaan > 0
+      ? state.laZhuang > 0
+        ? isZh
+          ? `莊連${state.laZhuang} +${dealerBonusFaan}番`
+          : `Dealer+${state.laZhuang} (+${dealerBonusFaan}F)`
+        : isZh
+        ? `莊家 +${dealerBonusFaan}番`
+        : `Dealer (+${dealerBonusFaan}F)`
+      : '';
+
+  const dealerBonusAppliedToRound =
+    applyDealerBonus &&
+    dealerBonusFaan > 0 &&
+    ((kind === 'discard' &&
+      (winnerIdx === state.dealerIdx ||
+        (loserIdx === state.dealerIdx &&
+          laZhuangConfig.applyWhenDealerLoses))) ||
+      ((kind === 'self_draw' || kind === 'bao') &&
+        (winnerIdx === state.dealerIdx ||
+          laZhuangConfig.applyWhenDealerLoses)) ||
+      (kind === 'multi_win' &&
+        multiWinners.some(
+          (w) =>
+            w !== loserIdx &&
+            (w === state.dealerIdx ||
+              (loserIdx === state.dealerIdx &&
+                laZhuangConfig.applyWhenDealerLoses))
+        )));
+
+  const selfDrawSummary =
+    kind === 'self_draw'
+      ? winnerIdx === state.dealerIdx && applyDealerBonus && dealerBonusMoney > 0
+        ? isZh
+          ? `莊家自摸：每家付 $${round2(
+              unitAmount + dealerBonusMoney
+            )}（含莊／拉莊 $${dealerBonusMoney}，共收 $${round2(
+              (unitAmount + dealerBonusMoney) * 3
+            )}）`
+          : `Dealer self-draw: each pays $${round2(
+              unitAmount + dealerBonusMoney
+            )} (incl. $${dealerBonusMoney} bonus, total $${round2(
+              (unitAmount + dealerBonusMoney) * 3
+            )})`
+        : winnerIdx !== state.dealerIdx &&
+          applyDealerBonus &&
+          laZhuangConfig.applyWhenDealerLoses &&
+          dealerBonusMoney > 0
+        ? isZh
+          ? `閒家各付 $${unitAmount} · 莊家（${state.players[state.dealerIdx]}）多付 $${dealerBonusMoney} 共 $${round2(
+              unitAmount + dealerBonusMoney
+            )}（贏家共收 $${round2(unitAmount * 3 + dealerBonusMoney)}）`
+          : `Others pay $${unitAmount} · Dealer (${state.players[state.dealerIdx]}) pays $${round2(
+              unitAmount + dealerBonusMoney
+            )} (total $${round2(unitAmount * 3 + dealerBonusMoney)})`
+        : isZh
+        ? `每家支付 $${unitAmount}（共收 $${round2(unitAmount * 3)}）`
+        : `Each of the other 3 pays $${unitAmount} (total $${round2(
+            unitAmount * 3
+          )})`
+      : null;
 
   function handleKindChange(next: RoundKind) {
     setKind(next);
@@ -1594,13 +1893,35 @@ function ScoreEntryForm({
     let winners: RoundWinnerEntry[] = [];
     let savedLoser: number | null = null;
 
-    if (kind === 'discard' || kind === 'bao') {
+    if (kind === 'discard') {
       savedLoser = loserIdx;
+      const bonusApplies =
+        winnerIdx === state.dealerIdx ||
+        (loserIdx === state.dealerIdx && laZhuangConfig.applyWhenDealerLoses);
       winners = [
         {
           playerIdx: winnerIdx,
           faan: singleFaan,
-          payout: kind === 'bao' ? round2(unitAmount * 3) : unitAmount,
+          payout: round2(
+            unitAmount + (bonusApplies ? extraDealerMoney : 0)
+          ),
+          summary: draft?.summary || undefined,
+        },
+      ];
+    } else if (kind === 'bao') {
+      savedLoser = loserIdx;
+      const total =
+        winnerIdx === state.dealerIdx
+          ? round2((unitAmount + extraDealerMoney) * 3)
+          : round2(
+              unitAmount * 3 +
+                (laZhuangConfig.applyWhenDealerLoses ? extraDealerMoney : 0)
+            );
+      winners = [
+        {
+          playerIdx: winnerIdx,
+          faan: singleFaan,
+          payout: total,
           summary: draft?.summary || undefined,
         },
       ];
@@ -1609,7 +1930,10 @@ function ScoreEntryForm({
         {
           playerIdx: winnerIdx,
           faan: singleFaan,
-          payout: unitAmount,
+          payout:
+            winnerIdx === state.dealerIdx
+              ? round2(unitAmount + extraDealerMoney)
+              : unitAmount,
           summary: draft?.summary || undefined,
         },
       ];
@@ -1619,13 +1943,26 @@ function ScoreEntryForm({
         .filter((w) => w !== loserIdx)
         .map((w) => {
           const wf = Math.max(0, parseNum(multiFaan[w]));
+          const wBase = calcAutoAmount(wf);
+          const bonusApplies =
+            w === state.dealerIdx ||
+            (loserIdx === state.dealerIdx &&
+              laZhuangConfig.applyWhenDealerLoses);
           return {
             playerIdx: w,
             faan: wf,
-            payout: calcAutoAmount(wf),
+            payout: round2(wBase + (bonusApplies ? extraDealerMoney : 0)),
           };
         });
     }
+
+    const rawNote = note.trim();
+    const finalNote =
+      dealerBonusAppliedToRound && dealerTag
+        ? rawNote
+          ? `${rawNote} · ${dealerTag}`
+          : dealerTag
+        : rawNote || undefined;
 
     const record: RoundRecord = {
       id: `r-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -1638,7 +1975,7 @@ function ScoreEntryForm({
       loserIdx: savedLoser,
       winners,
       deltas: effectiveDeltas,
-      note: note.trim() || undefined,
+      note: finalNote,
       dealerAction,
       prevRoundWindIdx: state.roundWindIdx,
       prevDealerIdx: state.dealerIdx,
@@ -1650,6 +1987,7 @@ function ScoreEntryForm({
     setCustomAmtStr('');
     setUseOverride(false);
     setManualDealerAction(null);
+    setApplyDealerBonusManual(null);
     setAdjustStrs(['0', '0', '0', '0']);
   }
 
@@ -1682,6 +2020,13 @@ function ScoreEntryForm({
             </p>
             {draft.summary && (
               <p className="mt-0.5 text-amber-100/85">{draft.summary}</p>
+            )}
+            {draft.includesDealerBonus && (
+              <p className="mt-0.5 text-[10px] font-semibold text-amber-200">
+                {isZh
+                  ? '手牌已開啟莊家／拉莊，已自動關閉此處重複加番。'
+                  : 'Dealer/streak already counted in Tile Board — auto bonus turned off here.'}
+              </p>
             )}
           </div>
           <button
@@ -1780,7 +2125,7 @@ function ScoreEntryForm({
           <div className="grid grid-cols-2 gap-2">
             <label className="block">
               <span className="mb-1 block text-[11px] font-semibold text-emerald-200">
-                {isZh ? '總番數' : 'Total Faan'}
+                {isZh ? '手牌番數' : 'Hand Faan'}
               </span>
               <input
                 type="number"
@@ -1794,11 +2139,11 @@ function ScoreEntryForm({
               <span className="mb-1 block text-[11px] font-semibold text-emerald-200">
                 {kind === 'self_draw' || kind === 'bao'
                   ? isZh
-                    ? '每家金額（留空自動算）'
-                    : 'Per-payer $ (optional)'
+                    ? '手牌每家金額（留空自動算）'
+                    : 'Base per payer $ (optional)'
                   : isZh
-                  ? '自訂金額（留空自動算）'
-                  : 'Override $ (optional)'}
+                  ? '手牌金額（留空自動算）'
+                  : 'Base override $ (optional)'}
               </span>
               <input
                 type="number"
@@ -1810,15 +2155,9 @@ function ScoreEntryForm({
               />
             </label>
           </div>
-          {kind === 'self_draw' && (
-            <p className="text-[10px] text-emerald-300/75">
-              {isZh
-                ? `每家支付 $${unitAmount}（共收 $${round2(
-                    unitAmount * 3
-                  )}）。如只有莊家需多付莊／拉莊，可按下方「微調各家金額」。`
-                : `Each of the other 3 pays $${unitAmount} (total $${round2(
-                    unitAmount * 3
-                  )}).`}
+          {selfDrawSummary && (
+            <p className="text-[10px] text-emerald-300/80 tabular-nums">
+              {selfDrawSummary}
             </p>
           )}
         </div>
@@ -1859,6 +2198,14 @@ function ScoreEntryForm({
                 if (idx === loserIdx) return null;
                 const picked = multiWinners.includes(idx);
                 const wf = Math.max(0, parseNum(multiFaan[idx]));
+                const bonusApplies =
+                  applyDealerBonus &&
+                  (idx === state.dealerIdx ||
+                    (loserIdx === state.dealerIdx &&
+                      laZhuangConfig.applyWhenDealerLoses));
+                const wPay = round2(
+                  calcAutoAmount(wf) + (bonusApplies ? dealerBonusMoney : 0)
+                );
                 return (
                   <div key={idx} className="flex items-center gap-2">
                     <button
@@ -1886,9 +2233,14 @@ function ScoreEntryForm({
                           className="w-20 rounded-lg border border-emerald-700 bg-emerald-950 px-2 py-1 text-xs font-bold text-amber-300 tabular-nums outline-none focus:border-amber-400"
                         />
                         <span className="text-[11px] text-emerald-200/80 tabular-nums">
-                          {isZh
-                            ? `番 → +$${calcAutoAmount(wf)}`
-                            : `F → +$${calcAutoAmount(wf)}`}
+                          {isZh ? `番 → +$${wPay}` : `F → +$${wPay}`}
+                          {bonusApplies && dealerBonusMoney > 0 && (
+                            <span className="ml-1 text-[10px] text-amber-300">
+                              {isZh
+                                ? `(含+$${dealerBonusMoney})`
+                                : `(+$${dealerBonusMoney})`}
+                            </span>
+                          )}
                         </span>
                       </>
                     )}
@@ -1937,46 +2289,69 @@ function ScoreEntryForm({
         </div>
       )}
 
-      {/* Optional Override Toggle */}
+      {/* Auto Dealer / LaZhuang Toggle + Override */}
       {kind !== 'draw' && kind !== 'adjust' && (
-        <div>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+          {dealerBonusFaan > 0 ? (
+            <label className="inline-flex cursor-pointer items-center gap-1.5 text-amber-200">
+              <input
+                type="checkbox"
+                checked={applyDealerBonus}
+                onChange={(e) => setApplyDealerBonusManual(e.target.checked)}
+                className="accent-amber-400"
+              />
+              <span>
+                {isZh
+                  ? `自動計入${dealerTag}（+$${dealerBonusMoney}）`
+                  : `Add ${dealerTag} (+$${dealerBonusMoney})`}
+              </span>
+            </label>
+          ) : (
+            <span className="text-[10px] text-emerald-300/60">
+              {isZh
+                ? '莊／拉莊自動加番已關閉'
+                : 'Dealer/streak auto bonus is off'}
+            </span>
+          )}
+
           <button
             type="button"
             onClick={handleToggleOverride}
-            className="text-[11px] font-semibold text-amber-300 hover:text-amber-200"
+            className="font-semibold text-amber-300 hover:text-amber-200"
           >
             {useOverride
               ? isZh
-                ? '▾ 恢復自動計算金額'
-                : '▾ Restore auto-calculated payouts'
+                ? '▾ 恢復自動計算'
+                : '▾ Restore auto payouts'
               : isZh
-              ? '▸ 微調各家金額（例如只有莊家多付拉莊）'
-              : '▸ Override individual player payouts'}
+              ? '▸ 微調各家金額'
+              : '▸ Override payouts'}
           </button>
-          {useOverride && (
-            <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
-              {state.players.map((p, idx) => (
-                <label key={idx} className="block">
-                  <span className="mb-0.5 block truncate text-[10px] text-emerald-200">
-                    {p}
-                  </span>
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    value={overrideStrs[idx]}
-                    onChange={(e) => {
-                      const next: [string, string, string, string] = [
-                        ...overrideStrs,
-                      ];
-                      next[idx] = e.target.value;
-                      setOverrideStrs(next);
-                    }}
-                    className="w-full rounded-lg border border-amber-400/50 bg-emerald-950 px-2 py-1 text-xs font-bold text-amber-200 tabular-nums outline-none"
-                  />
-                </label>
-              ))}
-            </div>
-          )}
+        </div>
+      )}
+
+      {useOverride && kind !== 'draw' && kind !== 'adjust' && (
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {state.players.map((p, idx) => (
+            <label key={idx} className="block">
+              <span className="mb-0.5 block truncate text-[10px] text-emerald-200">
+                {p}
+              </span>
+              <input
+                type="text"
+                inputMode="decimal"
+                value={overrideStrs[idx]}
+                onChange={(e) => {
+                  const next: [string, string, string, string] = [
+                    ...overrideStrs,
+                  ];
+                  next[idx] = e.target.value;
+                  setOverrideStrs(next);
+                }}
+                className="w-full rounded-lg border border-amber-400/50 bg-emerald-950 px-2 py-1 text-xs font-bold text-amber-200 tabular-nums outline-none"
+              />
+            </label>
+          ))}
         </div>
       )}
 
