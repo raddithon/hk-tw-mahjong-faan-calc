@@ -80,7 +80,7 @@ function r(
   nameEn: string,
   faan: number,
   source: RuleSource,
-  extra?: Partial<Pick<RuleItem, 'formula' | 'noteZh' | 'noteEn'>>
+  extra?: Partial<Pick<RuleItem, 'enabled' | 'formula' | 'noteZh' | 'noteEn'>>
 ): RuleItem {
   return {
     id,
@@ -130,7 +130,9 @@ export const DEFAULT_RULES: RuleItem[] = [
   }),
   r('right_flower', 'basic', '正花', 'Seat Flower', 1, 'auto'),
   r('no_honor_flower', 'basic', '無字花', 'No Honors/Flowers', 5, 'auto'),
-  r('one_set_flower', 'basic', '一台花', '4-Flower Set', 10, 'auto'),
+  r('one_set_flower', 'basic', '一台花', '4-Flower Set', 10, 'auto', {
+    enabled: false,
+  }),
   r('dui_peng', 'basic', '對碰', 'Dual-Pair Wait', 1, 'auto'),
   r('jia_du', 'basic', '假獨', 'Fake Single Wait', 1, 'manual'),
   r('du_du', 'basic', '獨獨', 'True Single Wait', 2, 'auto'),
@@ -213,7 +215,9 @@ export const DEFAULT_RULES: RuleItem[] = [
   r('double_seq_pung_2', 'pungs', '雙連刻', 'Double 2 Seq Pungs', 20, 'auto'),
   r('old_young_pung', 'pungs', '老少刻', '111+999 (1 Suit)', 5, 'auto'),
   r('double_old_young_pung', 'pungs', '雙老少刻', 'Double 111+999', 30, 'auto'),
-  r('kong', 'pungs', '槓', 'Kong', 2, 'auto'),
+  r('kong', 'pungs', '槓', 'Kong', 2, 'auto', {
+    enabled: false,
+  }),
 
   // Col 4: Winds / Dragons / Suits / Terminals / Gates / Concealed 4s
   r('big_four_winds', 'suits', '大四喜', 'Big Four Winds', 180, 'auto'),
